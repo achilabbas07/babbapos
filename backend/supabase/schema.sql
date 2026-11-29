@@ -374,3 +374,41 @@ alter table order_logs     enable row level security;
 alter table counters       enable row level security;
 alter table meta           enable row level security;
 alter table app_profile    enable row level security;
+
+-- ---------- 9. Chat Meja (QR): bantuan cepat & chat singkat dua arah ----------
+-- Tabel TERPISAH yang hanya MERUJUK identitas meja (`tables.id`). TIDAK
+-- mengubah skema/aturan/status tabel `tables` yang sudah ada.
+-- Satu sesi berlaku tepat 5 menit sejak dibuka (expires_at = opened_at + 5m)
+-- dan TIDAK diperpanjang tiap pesan. Pesan maksimum 160 karakter.
+create table if not exists chat_sessions (
+  id               text primary key,
+  "tableId"        text not null references tables(id) on delete cascade,
+  "tableName"      text not null default '',
+  status           text not null default 'open' check (status in ('open','closed')),
+  opened_at        timestamptz not null default now(),
+  expires_at       timestamptz not null,
+  closed_at        timestamptz,
+  closed_by        text not null default '',
+  last_message     text not null default '',
+  last_message_at  timestamptz,
+  last_sender      text not null default '',
+  last_customer_at timestamptz,
+  unread_count     integer not null default 0,
+  message_count    integer not null default 0
+);
+create index if not exists chat_sessions_table_idx on chat_sessions("tableId");
+create index if not exists chat_sessions_status_idx on chat_sessions(status, opened_at desc);
+
+create table if not exists chat_messages (
+  id           text primary key,
+  "sessionId"  text not null references chat_sessions(id) on delete cascade,
+  "tableId"    text not null references tables(id) on delete cascade,
+  sender       text not null check (sender in ('customer','staff')),
+  "senderName" text not null default '',
+  body         text not null,
+  created_at   timestamptz not null default now()
+);
+create index if not exists chat_messages_session_idx on chat_messages("sessionId");
+
+alter table chat_sessions enable row level security;
+alter table chat_messages enable row level security;

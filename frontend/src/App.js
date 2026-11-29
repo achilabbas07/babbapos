@@ -37,6 +37,8 @@ import PointRewardReport from "@/pages/reports/PointRewardReport";
 import CustomerBehaviorReport from "@/pages/reports/CustomerBehaviorReport";
 import PromoReport from "@/pages/reports/PromoReport";
 import Owner from "@/pages/Owner";
+import TableChat from "@/pages/TableChat";
+import TableChatPublic from "@/pages/TableChatPublic";
 import { toast } from "sonner";
 
 // Semua item menu yang punya route + halaman. Menu Mode Owner disertakan agar
@@ -59,6 +61,7 @@ const PAGES = {
   "/reports/customer-behavior": CustomerBehaviorReport,
   "/reports/promo": PromoReport,
   "/owner": Owner,
+  "/chat": TableChat,
 };
 
 // Layar penolakan khusus APK Owner: akun selain pemilik (peran admin) tidak
@@ -117,6 +120,9 @@ function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<Login />} />
+          {/* Halaman chat meja untuk PELANGGAN (dibuka dari QR). Publik — di luar
+              Layout/Protected agar pelanggan tidak perlu login. */}
+          <Route path="/t/:token" element={<TableChatPublic />} />
           <Route element={<Protected><Layout /></Protected>}>
             {ALL_NAV_ITEMS.map(({ to, roles }) => {
               const Page = PAGES[to];

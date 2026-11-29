@@ -1,5 +1,5 @@
 import {
-  ShoppingCart, LayoutGrid, ReceiptText, History, Users, UtensilsCrossed, Boxes, Truck, Wallet, BarChart3, UserCog, ClipboardList, Target, Store, BookOpen, Tags, LineChart, Ban, Gift, TicketPercent, Eye,
+  ShoppingCart, LayoutGrid, ReceiptText, History, Users, UtensilsCrossed, Boxes, Truck, Wallet, BarChart3, UserCog, ClipboardList, Target, Store, BookOpen, Tags, LineChart, Ban, Gift, TicketPercent, Eye, MessageSquare,
 } from "lucide-react";
 
 const ALL = ["admin", "kasir", "waiter"];
@@ -17,6 +17,10 @@ export const NAV = [
   { to: "/targets", label: "Target Sales", icon: Target, roles: ["admin", "waiter"] },
   { to: "/cash", label: "Kas & Shift", icon: Wallet, roles: STAFF },
   { to: "/customers", label: "Pelanggan", icon: Users, roles: ALL },
+  // "Chat Meja" (QR): bantuan cepat & chat singkat dua arah pelanggan <-> petugas.
+  // Menu KHUSUS baru yang tidak mengubah alur meja/kasir yang sudah ada; sesi &
+  // pesan disimpan di tabel terpisah (chat_sessions/chat_messages).
+  { to: "/chat", label: "Chat Meja", icon: MessageSquare, roles: ALL },
   { to: "/products", label: "Produk & Resep", icon: UtensilsCrossed, roles: ADMIN },
   { to: "/inventory", label: "Stok Bahan", icon: Boxes, roles: ADMIN },
   { to: "/purchases", label: "Pembelian", icon: Truck, roles: ADMIN },
@@ -158,7 +162,7 @@ export const NAV_GROUPS = [
     id: "operasional",
     label: "Operasional Warkop",
     alwaysOpen: true,
-    items: pick("/pos", "/tables", "/open-bills", "/targets", "/cash", "/customers"),
+    items: pick("/pos", "/tables", "/open-bills", "/targets", "/cash", "/customers", "/chat"),
   },
   {
     id: "inventaris",

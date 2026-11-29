@@ -56,7 +56,7 @@ describe("navigasi sidebar bertingkat", () => {
   it("memindahkan Transaksi & Riwayat Shift ke dalam grup operasional, bukan di luar", () => {
     const operational = NAV_GROUPS.find((group) => group.id === "operasional");
     const operationalPaths = operational.items.map((item) => item.to);
-    expect(operationalPaths).toEqual(["/pos", "/tables", "/open-bills", "/targets", "/cash", "/customers"]);
+    expect(operationalPaths).toEqual(["/pos", "/tables", "/open-bills", "/targets", "/cash", "/customers", "/chat"]);
 
     const management = NAV_GROUPS.find((group) => group.id === "manajemen");
     const topLevelPaths = management.items.filter((item) => !item.items).map((item) => item.to);
@@ -72,6 +72,8 @@ describe("navigasi sidebar bertingkat", () => {
     const byPath = Object.fromEntries(ALL_ROUTES.map((item) => [item.to, item]));
     expect(byPath["/transactions"]).toMatchObject({ label: "Transaksi", roles: ["admin"] });
     expect(byPath["/shifts"]).toMatchObject({ label: "Riwayat Shift", roles: ["admin"] });
+    // Menu khusus "Chat Meja" (QR) tersedia untuk semua peran operasional.
+    expect(byPath["/chat"]).toMatchObject({ label: "Chat Meja", roles: ["admin", "kasir", "waiter"] });
     // Setiap item menu yang tampil di sidebar punya route-nya (tidak ada menu yatim).
     const sidebarPaths = NAV_GROUPS.flatMap((group) =>
       group.items.flatMap((item) => (item.items ? item.items.map((n) => n.to) : [item.to])),

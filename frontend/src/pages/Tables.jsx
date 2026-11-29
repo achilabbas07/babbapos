@@ -48,6 +48,9 @@ export default function Tables() {
   const [receipt, setReceipt] = useState(null);
   const [fromCache, setFromCache] = useState(false);
   const [cachedAt, setCachedAt] = useState(null);
+  // Token chat meja (PERMANEN) per id meja — dipakai hanya untuk menampilkan QR
+  // pada dialog detail. Tidak mengubah data meja/status apa pun.
+  const [chatTokens, setChatTokens] = useState({});
   const { items: queueItems } = useTransactionQueue(true);
 
   // Muat denah meja dengan fallback cache lokal: bila fetch gagal karena
@@ -99,6 +102,19 @@ export default function Tables() {
     load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  // Ambil token chat meja (best-effort). Bila gagal, tombol QR cukup tidak
+  // menampilkan gambar — alur meja yang sudah ada tidak terpengaruh.
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get("/table-chat/tables", { signal: controller.signal })
+      .then(({ data }) => {
+        if (!Array.isArray(data)) return;
+        setChatTokens(Object.fromEntries(data.filter((t) => t?.id && t?.token).map((t) => [t.id, t.token])));
+      })
+      .catch(() => { /* best-effort */ });
+    return () => controller.abort();
+  }, []);
 
   // Sinkronisasi real-time denah meja: perangkat lain langsung melihat perubahan
   // status meja (occupied/available/paid/reserved) tanpa refresh manual.
@@ -231,7 +247,7 @@ export default function Tables() {
         onDelete={deleteTable} />
 
       <FormDialog open={!!form} onOpenChange={(o) => !o && setForm(null)} title={form?.id ? `Edit ${form.name}` : "Tambah Meja / Objek"} fields={FIELDS} initial={form} onSubmit={saveForm} testid="table-form" />
-      <TableDetailDialog table={detail} tables={tables} offlineBill={detail ? offlineByTable[detail.id] || null : null} onClose={() => setDetailId(null)} onChanged={load}
+      <TableDetailDialog table={detail ? { ...detail, chatToken: chatTokens[detail.id] || "" } : null} tables={tables} offlineBill={detail ? offlineByTable[detail.id] || null : null} onClose={() => setDetailId(null)} onChanged={load}
         onPaid={(trx, partial) => { setReceipt(trx); if (!partial) setDetailId(null); load(); }} />
       <ReceiptDialog trx={receipt} onClose={() => setReceipt(null)} />
     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { PlusCircle, CreditCard, Split, Merge, MoveRight, Printer, ChefHat, Ban, Eraser, CalendarClock, Clock, CloudOff } from "lucide-react";
+import { PlusCircle, CreditCard, Split, Merge, MoveRight, Printer, ChefHat, Ban, Eraser, CalendarClock, Clock, CloudOff, QrCode } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/context/AuthContext";
 import { api, errMsg, errorCode, fmtDate, fmtTime, itemKey, itemName, rp } from "@/lib/api";
@@ -15,6 +15,7 @@ import { AdminPinDialog } from "@/components/tables/AdminPinDialog";
 import { PrintTicketDialog } from "@/components/tables/PrintTicketDialog";
 import { groupOrderItemsForDisplay } from "@/lib/openBillDisplay";
 import { notifyOpenBillsChanged } from "@/lib/openBillCount";
+import { TableQrDialog } from "@/components/chat/TableQrDialog";
 
 const Action = ({ icon: Icon, label, onClick, testid, tone = "", lock }) => (
   <button
@@ -58,6 +59,7 @@ export const TableDetailDialog = ({ table, tables, offlineBill = null, onClose, 
   const [bill, setBill] = useState(null);
   const [mode, setMode] = useState(null);
   const [pay, setPay] = useState(null);
+  const [qrOpen, setQrOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const paymentInFlight = useRef(false);
   const isAdmin = user.role === "admin";
@@ -188,6 +190,7 @@ export const TableDetailDialog = ({ table, tables, offlineBill = null, onClose, 
                 <Action testid="action-clear-table" icon={Eraser} label="Kosongkan Meja" tone="bg-primary text-primary-foreground border-primary"
                   onClick={() => run(() => api.put(`/tables/${table.id}/status`, { status: "available" }), `${table.name} dikosongkan`)} />
                 <Action testid="action-new-order" icon={PlusCircle} label="Pesanan Baru" onClick={() => nav(`/pos?table=${table.id}`)} />
+                <Action testid="action-table-qr" icon={QrCode} label="QR Chat Meja" onClick={() => setQrOpen(true)} />
               </div>
             </div>
           )}
@@ -197,6 +200,7 @@ export const TableDetailDialog = ({ table, tables, offlineBill = null, onClose, 
               <Action testid="action-new-order" icon={PlusCircle} label="Buat Pesanan" tone="bg-primary text-primary-foreground border-primary" onClick={() => nav(`/pos?table=${table.id}`)} />
               <Action testid="action-toggle-reserve" icon={CalendarClock} label={table.status === "reserved" ? "Batal Reservasi" : "Reservasi"}
                 onClick={() => run(() => api.put(`/tables/${table.id}/status`, { status: table.status === "reserved" ? "available" : "reserved" }))} />
+              <Action testid="action-table-qr" icon={QrCode} label="QR Chat Meja" onClick={() => setQrOpen(true)} />
             </div>
           )}
         </DialogContent>
@@ -211,6 +215,10 @@ export const TableDetailDialog = ({ table, tables, offlineBill = null, onClose, 
         options={others.filter((t) => t.status !== "occupied")}
         onPick={(t) => run(async () => { await api.post(`/open-bills/${bill.id}/move`, { tableId: t.id }); notifyOpenBillsChanged(); setMode(null); onClose(); }, `Pesanan dipindah ke ${t.name}`)} />
       <PrintTicketDialog bill={bill} tableName={table?.name} mode={mode === "printBill" ? "bill" : mode === "printKitchen" ? "kitchen" : null} onClose={() => setMode(null)} />
+      <TableQrDialog
+        table={qrOpen ? { id: table?.id, name: table?.name, token: table?.chatToken } : null}
+        onClose={() => setQrOpen(false)}
+      />
       <AdminPinDialog open={mode === "pinKitchen"} onClose={() => setMode(null)} testid="kitchen-pin" needPin
         title="Otorisasi Cetak Dapur" description="Masukkan PIN admin untuk mencetak order dapur."
         onSubmit={async ({ pin }) => { await api.post("/auth/verify-admin", { pin }); setMode("printKitchen"); }} />

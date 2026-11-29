@@ -20,6 +20,8 @@ import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { OfflineQueueBadge } from "@/components/OfflineQueueBadge";
 import { useOpenBillCount } from "@/hooks/useOpenBillCount";
 import { useQueueSync } from "@/hooks/useQueueSync";
+import { useTableChatAlert } from "@/hooks/useTableChatAlert";
+import { chatAlerter, readChatSoundEnabled } from "@/lib/chatSound";
 
 const Clock = () => {
   const [now, setNow] = useState(new Date());
@@ -276,6 +278,13 @@ export default function Layout() {
   const [openNested, setOpenNested] = useState(readOpenNested);
   const [printerOpen, setPrinterOpen] = useState(false);
   const { count: openBillCount } = useOpenBillCount(Boolean(user));
+  // Notifikasi bunyi + badge jumlah chat meja yang belum ditangani. Hanya aktif
+  // setelah login dan tidak pada Mode Owner (baca-saja). Tidak menyentuh alur
+  // kasir/meja/struk apa pun — murni efek samping tampilan.
+  const { unreadCount: chatUnreadCount } = useTableChatAlert(
+    Boolean(user) && !(isOwnerMode() && isOwnerAccount(user)),
+    { soundEnabled: readChatSoundEnabled },
+  );
   // Mode Owner (APK pemilik): sidebar diganti daftar baca-saja sehingga tidak ada
   // satu pun menu yang bisa memutasi data (kasir, meja, open bill, void, opname,
   // pengeluaran, jurnal, pengguna, dll.). Build operasional tidak terpengaruh.
@@ -288,7 +297,11 @@ export default function Layout() {
 
   // Resolver badge angka per path menu. Saat ini hanya "Open Bill" yang
   // menampilkan jumlah bill aktif; jalur lain cukup mengembalikan 0.
-  const badgeFor = (to) => (to === "/open-bills" ? openBillCount : 0);
+  const badgeFor = (to) => {
+    if (to === "/open-bills") return openBillCount;
+    if (to === "/chat") return chatUnreadCount;
+    return 0;
+  };
 
   const baseGroups = useMemo(() => (ownerMode ? OWNER_MODE_GROUPS : NAV_GROUPS), [ownerMode]);
   const roleFilteredGroups = baseGroups.map((group) => ({
@@ -318,6 +331,19 @@ export default function Layout() {
       // Persisting the nested accordion state is a nice-to-have; ignore storage errors.
     }
   }, [openNested]);
+
+  // Buka kunci audio pada gestur pertama pengguna. Browser/WebView Android
+  // memblokir pemutaran audio sebelum ada interaksi; `prime()` menyiapkan
+  // AudioContext sekali sehingga bunyi notifikasi chat berikutnya diizinkan.
+  useEffect(() => {
+    const unlock = () => { chatAlerter.prime(); };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
 
   // Keep the active route discoverable: expand its group when navigating into it.
   useEffect(() => {
