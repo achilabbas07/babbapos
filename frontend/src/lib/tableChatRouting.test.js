@@ -10,6 +10,7 @@ import path from "path";
 
 const APP_SOURCE = fs.readFileSync(path.join(__dirname, "..", "App.js"), "utf8");
 const NAV_SOURCE = fs.readFileSync(path.join(__dirname, "nav.js"), "utf8");
+const STAFF_PAGE_SOURCE = fs.readFileSync(path.join(__dirname, "..", "pages", "TableChat.jsx"), "utf8");
 
 describe("routing Chat Meja", () => {
   it("mendaftarkan halaman pelanggan /t/:token di luar Layout/Protected", () => {
@@ -29,5 +30,19 @@ describe("routing Chat Meja", () => {
 
   it("mendaftarkan menu Chat Meja untuk semua peran operasional", () => {
     expect(NAV_SOURCE).toMatch(/to:\s*"\/chat",\s*label:\s*"Chat Meja"/);
+  });
+});
+
+describe("jawaban cepat petugas di panel Chat Meja", () => {
+  it("memakai daftar STAFF_QUICK_REPLIES dari lib", () => {
+    expect(STAFF_PAGE_SOURCE).toContain("STAFF_QUICK_REPLIES");
+    expect(STAFF_PAGE_SOURCE).toMatch(/from\s+"@\/lib\/tableChat"/);
+  });
+
+  it("menampilkan tombol jawaban cepat sekali klik di panel balasan", () => {
+    expect(STAFF_PAGE_SOURCE).toContain('data-testid="chat-quick-replies"');
+    expect(STAFF_PAGE_SOURCE).toContain('data-testid="chat-quick-reply"');
+    // Tombol mengirim teks preset langsung (kirim sekali klik).
+    expect(STAFF_PAGE_SOURCE).toMatch(/onClick=\{\(\)\s*=>\s*send\(text\)\}/);
   });
 });

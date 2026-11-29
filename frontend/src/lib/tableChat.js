@@ -25,6 +25,17 @@ export const QUICK_HELP_PRESETS = [
   "Pesanan kami belum datang.",
 ];
 
+// Jawaban cepat untuk PETUGAS (kasir/pelayan/admin): sekali ketuk langsung
+// dikirim / diisikan ke kolom balas. Semua <= 160 karakter (batas backend).
+export const STAFF_QUICK_REPLIES = [
+  "Ok, silakan tunggu ya...",
+  "Baik, pelayan segera ke meja Anda.",
+  "Orderan sedang disiapkan.",
+  "Pesanan sebentar lagi diantar ke meja.",
+  "Maaf, stok lagi kosong.",
+  "Baik, permintaan Anda segera diantar.",
+];
+
 /** Path halaman chat pelanggan dari token meja PERMANEN. */
 export const buildTableChatPath = (token) => (token ? `/t/${String(token).trim()}` : "");
 

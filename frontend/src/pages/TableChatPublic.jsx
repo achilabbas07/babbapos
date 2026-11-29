@@ -30,10 +30,14 @@ import {
   remainingSeconds,
   validateMessage,
 } from "@/lib/tableChat";
+import {
+  nextFallbackPollMs,
+  subscribeToTableChatRealtime,
+} from "@/lib/realtimeTableChat";
 
-// Interval pemuatan pesan cadangan (ms). Petugas bisa membalas kapan saja;
-// pelanggan tidak punya kredensial Realtime, jadi polling ringan sudah cukup.
-const POLL_MS = 3000;
+// Tab dianggap "aktif di depan mata" bila dokumen tidak dalam keadaan hidden.
+const isDocumentVisible = () =>
+  typeof document === "undefined" || document.visibilityState !== "hidden";
 
 const Bubble = ({ message }) => {
   const mine = message.sender === "customer";
@@ -74,6 +78,9 @@ export default function TableChatPublic() {
   const bottomRef = useRef(null);
   const sessionRef = useRef(null);
   sessionRef.current = session;
+  // Status Realtime dibaca di dalam interval tanpa memicu pembuatan ulang
+  // langganan (cukup lewat ref).
+  const realtimeOkRef = useRef(false);
 
   // --- Pemuatan awal: info meja + sesi aktif ---------------------------------
   useEffect(() => {
@@ -127,13 +134,47 @@ export default function TableChatPublic() {
     }
   }, [token]);
 
-  // Polling hanya saat sesi aktif (hemat kuota, tidak perlu realtime kredensial).
+  // Balasan petugas tampil seketika lewat Supabase Realtime (difilter ke sesi
+  // ini saja). Bila Realtime tidak tersedia, polling cadangan tetap berjalan.
   useEffect(() => {
     if (!session?.id) return undefined;
+    const sessionId = session.id;
     loadMessages();
     if (!active) return undefined;
-    const id = setInterval(loadMessages, POLL_MS);
-    return () => clearInterval(id);
+
+    let pollId = null;
+    const schedulePoll = () => {
+      if (pollId !== null) clearInterval(pollId);
+      const ms = nextFallbackPollMs({
+        realtimeHealthy: realtimeOkRef.current,
+        visible: isDocumentVisible(),
+      });
+      pollId = setInterval(loadMessages, ms);
+    };
+
+    const unsubscribe = subscribeToTableChatRealtime(() => { loadMessages(); }, {
+      sessionId,
+      onStatus: (status) => {
+        realtimeOkRef.current = status === "subscribed";
+        schedulePoll();
+      },
+    });
+    schedulePoll();
+
+    // Kembali ke tab / fokus jendela -> segera segarkan & sesuaikan irama polling.
+    const onResume = () => {
+      loadMessages();
+      schedulePoll();
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+
+    return () => {
+      unsubscribe();
+      if (pollId !== null) clearInterval(pollId);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
+    };
   }, [session?.id, active, loadMessages]);
 
   useEffect(() => {

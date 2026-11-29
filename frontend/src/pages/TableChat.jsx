@@ -29,6 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   MAX_MESSAGE_LENGTH,
+  STAFF_QUICK_REPLIES,
   clampMessage,
   formatCountdown,
   isSessionActive,
@@ -40,10 +41,15 @@ import {
 } from "@/lib/tableChat";
 import { chatAlerter, readChatSoundEnabled, writeChatSoundEnabled } from "@/lib/chatSound";
 import {
-  TABLE_CHAT_FALLBACK_POLL_MS,
+  TABLE_CHAT_ACTIVE_POLL_MS,
+  nextFallbackPollMs,
   subscribeToTableChatRealtime,
 } from "@/lib/realtimeTableChat";
 import { TableQrDialog } from "@/components/chat/TableQrDialog";
+
+// Tab dianggap "aktif di depan mata" bila dokumen tidak dalam keadaan hidden.
+const isDocumentVisible = () =>
+  typeof document === "undefined" || document.visibilityState !== "hidden";
 
 const SessionRow = ({ session, active, selected, onSelect, now }) => (
   <button
@@ -130,9 +136,11 @@ const ChatPanel = ({ session, onChanged }) => {
 
   // Polling hanya saat sesi masih berlaku; realtime di halaman induk juga
   // memicu `load()` lewat perubahan `session` (lihat pemakaian di bawah).
+  // Interval aktif dipakai supaya balasan pelanggan tetap tampil rapat walau
+  // Realtime sedang tidak tersedia.
   useEffect(() => {
     if (!sessionId || !active) return undefined;
-    const id = setInterval(load, TABLE_CHAT_FALLBACK_POLL_MS);
+    const id = setInterval(load, TABLE_CHAT_ACTIVE_POLL_MS);
     return () => clearInterval(id);
   }, [sessionId, active, load]);
 
@@ -140,8 +148,11 @@ const ChatPanel = ({ session, onChanged }) => {
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length]);
 
-  const send = useCallback(async () => {
-    const invalid = validateMessage(draft);
+  const send = useCallback(async (presetText) => {
+    // `presetText` dipakai oleh tombol jawaban cepat (kirim sekali klik);
+    // tanpa argumen, kirim isi kolom balas.
+    const body = typeof presetText === "string" ? presetText : draft;
+    const invalid = validateMessage(body);
     if (invalid) {
       toast.error(invalid);
       return;
@@ -149,7 +160,7 @@ const ChatPanel = ({ session, onChanged }) => {
     setSending(true);
     try {
       const { data } = await api.post(`/table-chat/sessions/${sessionId}/messages`, {
-        body: String(draft).trim(),
+        body: String(body).trim(),
       });
       setMessages((prev) => mergeMessages(prev, [data]));
       setDraft("");
@@ -229,6 +240,21 @@ const ChatPanel = ({ session, onChanged }) => {
       </div>
 
       <div className="border-t border-border px-4 py-3">
+        <div className="mb-2 flex flex-wrap gap-1.5" data-testid="chat-quick-replies">
+          {STAFF_QUICK_REPLIES.map((text) => (
+            <button
+              key={text}
+              type="button"
+              data-testid="chat-quick-reply"
+              disabled={!active || sending}
+              onClick={() => send(text)}
+              title={text}
+              className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+            >
+              {text}
+            </button>
+          ))}
+        </div>
         <form
           onSubmit={(e) => { e.preventDefault(); send(); }}
           className="flex items-end gap-2"
@@ -271,6 +297,9 @@ export default function TableChat() {
   const [soundOn, setSoundOn] = useState(() => readChatSoundEnabled());
   const [tables, setTables] = useState([]);
   const [qrTable, setQrTable] = useState(null);
+  // Status Realtime dibaca di dalam interval tanpa memicu pembuatan ulang
+  // langganan (cukup lewat ref).
+  const realtimeOkRef = useRef(false);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -283,8 +312,10 @@ export default function TableChat() {
       const list = (Array.isArray(data) ? data : []).map(normalizeSession).filter(Boolean);
       setSessions(list);
       setSelectedId((prev) => (prev && list.some((s) => s.id === prev) ? prev : (list[0]?.id || "")));
+      return list;
     } catch (e) {
       toast.error(errMsg(e));
+      return [];
     } finally {
       setLoading(false);
     }
@@ -300,13 +331,52 @@ export default function TableChat() {
   }, []);
 
   useEffect(() => {
-    loadSessions();
+    let alive = true;
+    // Segarkan daftar sesi. Perubahan `last_message_at` pada sesi terpilih
+    // otomatis memicu pemuatan ulang percakapan lewat <ChatPanel />.
+    const refresh = async () => {
+      await loadSessions();
+    };
+
+    let pollId = null;
+    const schedulePoll = () => {
+      if (!alive) return;
+      if (pollId !== null) clearInterval(pollId);
+      const ms = nextFallbackPollMs({
+        realtimeHealthy: realtimeOkRef.current,
+        visible: isDocumentVisible(),
+      });
+      pollId = setInterval(refresh, ms);
+    };
+
+    refresh();
     loadTables();
-    const unsubscribe = subscribeToTableChatRealtime(loadSessions);
-    const pollId = setInterval(loadSessions, TABLE_CHAT_FALLBACK_POLL_MS);
+
+    // Realtime sebagai sumber utama. Saat channel tersambung, polling cadangan
+    // diperlonggar; saat bermasalah, polling dirapatkan (khusus tab aktif).
+    const unsubscribe = subscribeToTableChatRealtime(refresh, {
+      onStatus: (status) => {
+        realtimeOkRef.current = status === "subscribed";
+        schedulePoll();
+      },
+    });
+
+    schedulePoll();
+
+    // Kembali ke tab / fokus jendela -> segera segarkan & sesuaikan irama polling.
+    const onResume = () => {
+      refresh();
+      schedulePoll();
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+
     return () => {
+      alive = false;
       unsubscribe();
-      clearInterval(pollId);
+      if (pollId !== null) clearInterval(pollId);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
     };
   }, [loadSessions, loadTables]);
 

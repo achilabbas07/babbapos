@@ -2,6 +2,7 @@ import {
   MAX_MESSAGE_LENGTH,
   QUICK_HELP_PRESETS,
   SESSION_MINUTES,
+  STAFF_QUICK_REPLIES,
   buildTableChatPath,
   buildTableChatUrl,
   clampMessage,
@@ -26,6 +27,21 @@ describe("aturan sesi chat meja", () => {
     expect(MAX_MESSAGE_LENGTH).toBe(160);
     for (const preset of QUICK_HELP_PRESETS) {
       expect(preset.length).toBeLessThanOrEqual(MAX_MESSAGE_LENGTH);
+    }
+  });
+
+  it("menyediakan jawaban cepat petugas & semuanya muat 160 karakter", () => {
+    expect(STAFF_QUICK_REPLIES).toEqual([
+      "Ok, silakan tunggu ya...",
+      "Baik, pelayan segera ke meja Anda.",
+      "Orderan sedang disiapkan.",
+      "Pesanan sebentar lagi diantar ke meja.",
+      "Maaf, stok lagi kosong.",
+      "Baik, permintaan Anda segera diantar.",
+    ]);
+    for (const preset of STAFF_QUICK_REPLIES) {
+      expect(preset.length).toBeLessThanOrEqual(MAX_MESSAGE_LENGTH);
+      expect(validateMessage(preset)).toBe("");
     }
   });
 });
