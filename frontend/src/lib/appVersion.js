@@ -12,8 +12,8 @@
 // (mis. saat jest / dev tanpa definisi global). Nilainya WAJIB disamakan dengan
 // versi aktif; `appVersion.test.js` menjaganya agar tidak pernah basi.
 
-export const APP_VERSION_FALLBACK = "1.0.11";
-export const APP_BUILD_FALLBACK = "12";
+export const APP_VERSION_FALLBACK = "1.2.0";
+export const APP_BUILD_FALLBACK = "13";
 
 function clean(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
