@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { APP_VERSION_LABEL } from "@/lib/appVersion";
+import { APP_UPDATE_LABEL, APP_VERSION_LABEL } from "@/lib/appVersion";
 
 const FIELDS = [
   { name: "app_name", label: "Nama Usaha", required: true, maxLength: 120 },
@@ -94,7 +94,7 @@ export default function Profile() {
         <div className="text-right text-xs leading-relaxed text-muted-foreground">
           <p data-testid="profile-app-version" className="font-semibold text-foreground">{APP_VERSION_LABEL}</p>
           <p data-testid="profile-app-copyright">Copyright @warkopbabba.mks</p>
-          <p data-testid="profile-app-updated">Update terakhir: 28 Nov 2026</p>
+          <p data-testid="profile-app-updated">Update terakhir: {APP_UPDATE_LABEL}</p>
         </div>
       </div>
     </div>

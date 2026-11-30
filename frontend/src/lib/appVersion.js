@@ -12,11 +12,33 @@
 // (mis. saat jest / dev tanpa definisi global). Nilainya WAJIB disamakan dengan
 // versi aktif; `appVersion.test.js` menjaganya agar tidak pernah basi.
 
-export const APP_VERSION_FALLBACK = "1.2.0";
-export const APP_BUILD_FALLBACK = "13";
+export const APP_VERSION_FALLBACK = "1.2.1";
+export const APP_BUILD_FALLBACK = "14";
+
+// Tanggal pembaruan rilis yang tampil di UI (halaman Profil Usaha).
+// Nilai ISO `YYYY-MM-DD` menjadi SATU sumber kebenaran; label tampilan
+// ("1 Des 2026") dihasilkan oleh `formatAppUpdateDate` agar tidak ada
+// penulisan tanggal manual yang bisa basi.
+export const APP_UPDATE_DATE = "2026-12-01";
 
 function clean(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+const MONTHS_SHORT_ID = [
+  "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+  "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+];
+
+// Mengubah `2026-12-01` -> `1 Des 2026`. Bila format tidak valid, nilai asli
+// dikembalikan apa adanya supaya UI tidak pernah menampilkan teks kosong.
+export function formatAppUpdateDate(iso = APP_UPDATE_DATE) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean(iso) || "");
+  if (!match) return clean(iso) || APP_UPDATE_DATE;
+  const [, year, month, day] = match;
+  const label = MONTHS_SHORT_ID[Number(month) - 1];
+  if (!label) return clean(iso) || APP_UPDATE_DATE;
+  return `${Number(day)} ${label} ${year}`;
 }
 
 // `typeof` dipakai agar tak melempar ReferenceError ketika global build-time
@@ -40,3 +62,6 @@ export function formatAppVersionLabel(version = APP_VERSION, build = APP_BUILD) 
 }
 
 export const APP_VERSION_LABEL = formatAppVersionLabel();
+
+// Label tanggal pembaruan siap tampil, mis. "1 Des 2026".
+export const APP_UPDATE_LABEL = formatAppUpdateDate();

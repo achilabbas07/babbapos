@@ -15,7 +15,7 @@ import { AdminPinDialog } from "@/components/tables/AdminPinDialog";
 import { VariantDialog } from "@/components/pos/VariantDialog";
 import { supabase } from "@/supabaseClient";
 import { printBluetoothReceipt, printerTypeForDocType } from "@/lib/bluetoothThermalPrinter";
-import { buildKitchenPrintData, unprintedKitchenItems } from "@/lib/kitchenTicket";
+import { buildKitchenPrintData, increaseCartLineQty, unprintedKitchenItems } from "@/lib/kitchenTicket";
 import { roleRequiresWaiter, waiterValidationMessage } from "@/lib/orderValidation";
 import { ojolVariantPrice, resolveOjolMarkupPercent } from "@/lib/ojolPricing";
 import { notifyOpenBillsChanged } from "@/lib/openBillCount";
@@ -241,7 +241,16 @@ export default function POS() {
   };
   const changeQty = (id, d) => {
     const item = cart.find((i) => i.key === id);
-    guarded(id, item.qty + d, () => setCart((c) => c.map((i) => (i.key === id ? { ...i, qty: i.qty + d } : i)).filter((i) => i.qty > 0)));
+    guarded(id, item.qty + d, () => {
+      // Tambah qty pada baris yang sudah tercetak -> baris selisih BARU
+      // (`is_printed: false`) agar dapur menerima selisih qty pada tiket
+      // "TAMBAHAN ORDER". Baris tercetak sendiri tetap ber-qty lama.
+      if (d > 0 && item.is_printed) {
+        setCart((c) => increaseCartLineQty(c, id, createItemId()));
+        return;
+      }
+      setCart((c) => c.map((i) => (i.key === id ? { ...i, qty: i.qty + d } : i)).filter((i) => i.qty > 0));
+    });
   };
   const removeItem = (id) => guarded(id, 0, () => setCart((c) => c.filter((i) => i.key !== id)));
 
@@ -323,15 +332,15 @@ export default function POS() {
   // Terapkan data bill ke state + cache lokal (dipakai baik saat online maupun
   // fallback offline) lalu cetak tiket dapur.
   const playSaveResponse = async (data) => {
-    const kitchenItems = (data.items_json || []).map((i) => ({
-      ...i, is_printed: false, key: cartItemKey({ ...i, id: i.id || createItemId() }),
-    }));
     if (data.id) saveCache(openBillCacheKey(data.id), data);
     toast.success(`Open bill ${data.id} tersimpan`);
-    await autoPrintKitchenTicket(
-      { ...data, items_json: kitchenItems },
-      { tableName: tables.find((table) => table.id === data.tableId)?.name },
-    );
+    // Penanda `is_printed` per item TIDAK boleh direset: server sudah
+    // mengembalikan item lama sebagai `is_printed: true` (lihat
+    // `update_open_bill`). Dengan mempertahankannya, tiket tambahan order hanya
+    // memuat baris baru (selisih) dan tidak mencetak ulang pesanan lama.
+    await autoPrintKitchenTicket(data, {
+      tableName: tables.find((table) => table.id === data.tableId)?.name,
+    });
     notifyOpenBillsChanged();
     reset();
     loadRefs();

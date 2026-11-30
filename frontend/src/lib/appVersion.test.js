@@ -3,9 +3,12 @@ import path from "path";
 import {
   APP_BUILD,
   APP_BUILD_FALLBACK,
+  APP_UPDATE_DATE,
+  APP_UPDATE_LABEL,
   APP_VERSION,
   APP_VERSION_FALLBACK,
   APP_VERSION_LABEL,
+  formatAppUpdateDate,
   formatAppVersionLabel,
 } from "./appVersion";
 
@@ -29,6 +32,15 @@ function readGradleVersionCode() {
     "utf8",
   );
   const match = gradle.match(/versionCode\s+(\d+)/);
+  return match ? match[1] : null;
+}
+
+function readGradleVersionName() {
+  const gradle = fs.readFileSync(
+    path.join(FRONTEND_ROOT, "android", "app", "build.gradle"),
+    "utf8",
+  );
+  const match = gradle.match(/versionName\s+"([^"]+)"/);
   return match ? match[1] : null;
 }
 
@@ -58,5 +70,43 @@ describe("appVersion — label versi UI", () => {
 
   it("fallback build SAMA dengan versionCode di build.gradle", () => {
     expect(APP_BUILD_FALLBACK).toBe(readGradleVersionCode());
+  });
+
+  it("fallback versi SAMA dengan versionName di build.gradle", () => {
+    expect(APP_VERSION_FALLBACK).toBe(readGradleVersionName());
+  });
+
+  it("package.json dan package-lock.json sinkron dengan versi produk", () => {
+    const lock = JSON.parse(
+      fs.readFileSync(path.join(FRONTEND_ROOT, "package-lock.json"), "utf8"),
+    );
+    expect(APP_VERSION_FALLBACK).toBe(lock.version);
+    expect(APP_VERSION_FALLBACK).toBe(lock.packages[""].version);
+  });
+});
+
+describe("appVersion — tanggal pembaruan", () => {
+  it("APP_UPDATE_DATE bertanggal 1 Desember 2026", () => {
+    expect(APP_UPDATE_DATE).toBe("2026-12-01");
+  });
+
+  it("memformat ISO menjadi label Indonesia", () => {
+    expect(formatAppUpdateDate("2026-12-01")).toBe("1 Des 2026");
+    expect(APP_UPDATE_LABEL).toBe(formatAppUpdateDate(APP_UPDATE_DATE));
+  });
+
+  it("mengembalikan nilai asli bila format tidak dikenali", () => {
+    expect(formatAppUpdateDate("")).toBe(APP_UPDATE_DATE);
+    expect(formatAppUpdateDate("bukan-tanggal")).toBe("bukan-tanggal");
+  });
+
+  it("halaman Profil menampilkan label tanggal dari lib (bukan hardcode)", () => {
+    const profile = fs.readFileSync(
+      path.join(FRONTEND_ROOT, "src", "pages", "Profile.jsx"),
+      "utf8",
+    );
+    expect(profile).toContain("APP_UPDATE_LABEL");
+    expect(profile).toContain("Update terakhir: {APP_UPDATE_LABEL}");
+    expect(profile).not.toMatch(/Update terakhir: 28 Nov 2026/);
   });
 });
