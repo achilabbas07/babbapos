@@ -12,6 +12,7 @@ const EMPTY = {
   printerDapur: "",
   printerKasir: "",
   cetakOtomatis: false,
+  queueResetPeriod: "daily",
 };
 const ProfileContext = createContext({ profile: EMPTY, setProfile: () => {} });
 

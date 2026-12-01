@@ -362,7 +362,8 @@ create table if not exists app_profile (
   additional_info text not null default '',
   "printerDapur"  text not null default '',
   "printerKasir"  text not null default '',
-  "cetakOtomatis" boolean not null default false
+  "cetakOtomatis" boolean not null default false,
+  "queueResetPeriod" text not null default 'daily'
 );
 
 alter table shifts         enable row level security;

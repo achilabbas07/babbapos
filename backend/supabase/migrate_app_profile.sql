@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS public.app_profile (
   additional_info text NOT NULL DEFAULT '',
   "printerDapur"  text NOT NULL DEFAULT '',
   "printerKasir"  text NOT NULL DEFAULT '',
-  "cetakOtomatis" boolean NOT NULL DEFAULT false
+  "cetakOtomatis" boolean NOT NULL DEFAULT false,
+  "queueResetPeriod" text NOT NULL DEFAULT 'daily'
 );
 
 ALTER TABLE public.app_profile
@@ -23,7 +24,8 @@ ALTER TABLE public.app_profile
   ADD COLUMN IF NOT EXISTS additional_info text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS "printerDapur" text NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS "printerKasir" text NOT NULL DEFAULT '',
-  ADD COLUMN IF NOT EXISTS "cetakOtomatis" boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS "cetakOtomatis" boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS "queueResetPeriod" text NOT NULL DEFAULT 'daily';
 
 ALTER TABLE public.app_profile ENABLE ROW LEVEL SECURITY;
 

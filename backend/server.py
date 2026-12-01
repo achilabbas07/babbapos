@@ -2,6 +2,7 @@ from core import (  # noqa: I001
     ALL_ROLES, Customer, Expense, InventoryItem, OpenBill, Product, Purchase, Recipe, Table, Transaction, User,
     client, create_token, date_range_query, db, hash_pin, local_date_str, next_id, now_iso, now_local_iso, recalc_hpp, recalc_hpp_for_inventory,
     require_roles, to_local_date, to_local_iso, to_utc_iso, today_local, verify_pin, get_current_user,
+    load_queue_reset_period, next_queue_number, normalize_queue_reset_period,
 )
 from seed import seed_all
 from shifts import router as shifts_router, get_open_shift
@@ -2077,6 +2078,7 @@ class AppProfileIn(BaseModel):
     printerDapur: str = Field("", max_length=120)
     printerKasir: str = Field("", max_length=120)
     cetakOtomatis: bool = False
+    queueResetPeriod: Literal["daily", "weekly", "monthly", "yearly"] = "daily"
 
 
 class AppProfilePrintersIn(BaseModel):
@@ -2091,7 +2093,11 @@ PROFILE_TEXT_FIELDS = ("app_name", "logo_url", "address", "phone", "additional_i
 async def get_app_profile(_: User = Depends(ANY)):
     try:
         d = await db.app_profile.find_one({"_id": 1}) or {}
-        return {**{k: d.get(k) or "" for k in PROFILE_TEXT_FIELDS}, "cetakOtomatis": bool(d.get("cetakOtomatis", False))}
+        return {
+            **{k: d.get(k) or "" for k in PROFILE_TEXT_FIELDS},
+            "cetakOtomatis": bool(d.get("cetakOtomatis", False)),
+            "queueResetPeriod": normalize_queue_reset_period(d.get("queueResetPeriod")),
+        }
     except Exception as err:
         logger.exception("Failed to load app profile")
         return JSONResponse(status_code=500, content={"error": str(err)})
@@ -2112,10 +2118,27 @@ async def update_app_profile(body: AppProfileIn, _: User = Depends(ADMIN)):
     try:
         data = {k: getattr(body, k).strip() for k in PROFILE_TEXT_FIELDS}
         data["cetakOtomatis"] = body.cetakOtomatis
+        data["queueResetPeriod"] = normalize_queue_reset_period(body.queueResetPeriod)
         await db.app_profile.update_one({"_id": 1}, {"$set": data}, upsert=True)
         return data
     except Exception as err:
         logger.exception("Failed to save app profile")
+        return JSONResponse(status_code=500, content={"error": str(err)})
+
+
+@api.post("/queue-number")
+async def create_queue_number(_: User = Depends(ANY)):
+    """Nomor urut pesanan berikutnya sesuai periode reset yang aktif.
+
+    Counter disimpan terpisah per periode (`QUEUE-<kunci periode>`), sehingga
+    penomoran otomatis kembali ke 1 saat hari/pekan/bulan/tahun berganti tanpa
+    menghapus data nomor mana pun.
+    """
+    try:
+        period = await load_queue_reset_period()
+        return {"queueNumber": await next_queue_number(period), "period": period}
+    except Exception as err:
+        logger.exception("Failed to allocate queue number")
         return JSONResponse(status_code=500, content={"error": str(err)})
 
 

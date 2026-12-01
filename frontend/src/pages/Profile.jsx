@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { APP_UPDATE_LABEL, APP_VERSION_LABEL } from "@/lib/appVersion";
+import { normalizeQueueResetPeriod, QUEUE_RESET_PERIOD_OPTIONS } from "@/lib/queueNumber";
 
 const FIELDS = [
   { name: "app_name", label: "Nama Usaha", required: true, maxLength: 120 },
@@ -76,6 +78,25 @@ export default function Profile() {
               onCheckedChange={(checked) => setForm((s) => ({ ...s, cetakOtomatis: checked === true }))}
             />
             <Label htmlFor="cetakOtomatis">Cetak Struk Otomatis (Kasir)</Label>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="queueResetPeriod">Reset Nomor Urut</Label>
+            <Select
+              value={normalizeQueueResetPeriod(form.queueResetPeriod)}
+              onValueChange={(value) => setForm((s) => ({ ...s, queueResetPeriod: normalizeQueueResetPeriod(value) }))}
+            >
+              <SelectTrigger id="queueResetPeriod" data-testid="profile-queueResetPeriod-select">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {QUEUE_RESET_PERIOD_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              Nomor urut pesanan kembali ke 1 saat periode berganti. {QUEUE_RESET_PERIOD_OPTIONS.find((o) => o.value === normalizeQueueResetPeriod(form.queueResetPeriod))?.hint}
+            </p>
           </div>
           <div>
             <Button data-testid="profile-save-button" type="submit" disabled={saving}><Save className="mr-1 h-4 w-4" />{saving ? "Menyimpan..." : "Simpan"}</Button>

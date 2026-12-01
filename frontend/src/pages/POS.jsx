@@ -19,31 +19,24 @@ import { buildKitchenPrintData, increaseCartLineQty, unprintedKitchenItems } fro
 import { roleRequiresWaiter, waiterValidationMessage } from "@/lib/orderValidation";
 import { ojolVariantPrice, resolveOjolMarkupPercent } from "@/lib/ojolPricing";
 import { notifyOpenBillsChanged } from "@/lib/openBillCount";
+import { nextLocalQueueNumber } from "@/lib/queueNumber";
 
 const emptyOrder = (user) => ({
   billId: null, queueNumber: null, type: "Dine In", tableId: "none", customerId: "none", customerName: "", waiterName: user.role === "waiter" ? user.name : "", waiterId: user.role === "waiter" ? user.id : null,
 });
 
+// Nomor urut pesanan otoritatif dari backend (`POST /queue-number`). Endpoint
+// itu memakai counter terpisah per periode reset (Harian/Mingguan/Bulanan/
+// Tahunan) sehingga nomor otomatis kembali ke 1 di batas periode — tanpa
+// bergantung pada RPC Supabase. Nilai yang dikembalikan disimpan apa adanya ke
+// bill/transaksi, jadi nomor pada struk Dapur maupun Kasir selalu sama.
 const getNextQueueNumber = async () => {
-  if (!supabase) throw new Error("Supabase belum dikonfigurasi untuk membuat nomor urut.");
-  const { data: queueNumber, error } = await supabase.rpc("increment_bill_seq");
-  if (error) throw error;
+  const { data } = await api.post("/queue-number", {});
+  const queueNumber = data?.queueNumber;
   if (queueNumber === null || queueNumber === undefined) {
-    throw new Error("Supabase tidak mengembalikan nomor urut bill.");
+    throw new Error("Server tidak mengembalikan nomor urut pesanan.");
   }
   return queueNumber;
-};
-
-// Fallback nomor urut saat server/Supabase tak terjangkau (offline). Nomor ini
-// HANYA dipakai untuk bill yang disimpan ke antrean offline; saat antrean
-// dikirim ulang, server tetap memberi nomor otoritatifnya sendiri. Bertambah
-// lokal (Timestamp dibagi 1000) agar tidak pernah kembali ke nilai yang sudah
-// pernah terpakai selama sesi berjalan.
-let localQueueSeq = 0;
-const getLocalQueueNumber = () => {
-  const base = Math.floor(Date.now() / 1000);
-  localQueueSeq = Math.max(base, localQueueSeq + 1);
-  return localQueueSeq;
 };
 
 const createItemId = () => {
@@ -57,6 +50,14 @@ export default function POS() {
   const { user } = useAuth();
   const { profile } = useProfile();
   const nav = useNavigate();
+  // Fallback nomor urut saat server tak terjangkau (offline). Nomor ini HANYA
+  // dipakai untuk dokumen yang masuk antrean offline; saat antrean dikirim ulang,
+  // server tetap memberi nomor otoritatifnya. Diambil dari `nextLocalQueueNumber`
+  // agar ikut direset mengikuti periode aktif (kalender WITA).
+  const getLocalQueueNumber = useCallback(
+    () => nextLocalQueueNumber(profile.queueResetPeriod),
+    [profile.queueResetPeriod]
+  );
   const [params, setParams] = useSearchParams();
   const [products, setProducts] = useState([]);
   const [stock, setStock] = useState({});

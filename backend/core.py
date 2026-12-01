@@ -204,6 +204,55 @@ async def next_id(prefix: str, width: int = 3) -> str:
     return f"{prefix}-{seq:0{width}d}"
 
 
+async def next_counter(prefix: str) -> int:
+    """Nilai counter berikutnya untuk sebuah kunci (tanpa format prefix)."""
+    doc = await db.counters.find_one_and_update(
+        {"_id": prefix}, {"$inc": {"seq": 1}}, upsert=True, return_document=ReturnDocument.AFTER
+    )
+    return int(doc["seq"])
+
+
+# Pengaturan periode reset nomor urut pesanan (kolom `queueResetPeriod` pada
+# tabel pengaturan `app_profile`). Nilai disimpan sebagai teks agar dapat
+# ditambah tanpa migrasi tipe, dan divalidasi ulang di `normalize_*`.
+QUEUE_RESET_PERIODS = ("daily", "weekly", "monthly", "yearly")
+DEFAULT_QUEUE_RESET_PERIOD = "daily"
+
+
+def normalize_queue_reset_period(value) -> str:
+    """Normalisasi pilihan periode reset nomor urut (default ``daily``)."""
+    text = str(value or "").strip().lower()
+    return text if text in QUEUE_RESET_PERIODS else DEFAULT_QUEUE_RESET_PERIOD
+
+
+def queue_reset_period_key(period, now: Optional[datetime] = None) -> str:
+    """Kunci periode (kalender WITA) yang membuat nomor urut ulang di batasnya."""
+    moment = now or now_local()
+    normalized = normalize_queue_reset_period(period)
+    if normalized == "weekly":
+        iso = moment.isocalendar()
+        return f"{iso[0]:04d}W{iso[1]:02d}"
+    if normalized == "monthly":
+        return moment.strftime("%Y%m")
+    if normalized == "yearly":
+        return moment.strftime("%Y")
+    return moment.strftime("%Y%m%d")
+
+
+async def next_queue_number(period) -> int:
+    """Nomor urut pesanan berikutnya; counter terpisah per periode reset."""
+    return await next_counter(f"QUEUE-{queue_reset_period_key(period)}")
+
+
+async def load_queue_reset_period() -> str:
+    """Baca periode reset nomor urut aktif dari tabel pengaturan `app_profile`."""
+    try:
+        doc = await db.app_profile.find_one({"_id": 1}) or {}
+    except Exception:
+        return DEFAULT_QUEUE_RESET_PERIOD
+    return normalize_queue_reset_period(doc.get("queueResetPeriod"))
+
+
 class BaseDocument(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True)
     id: str = Field(validation_alias=AliasChoices("_id", "id"))
