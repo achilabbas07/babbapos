@@ -2,7 +2,9 @@ alter table public.general_ledger
   add column if not exists transaction_date date,
   add column if not exists source_type text,
   add column if not exists source_id text,
-  add column if not exists account_code text;
+  add column if not exists account_code text,
+  add column if not exists debit_amount numeric(16, 2),
+  add column if not exists credit_amount numeric(16, 2);
 alter table public.general_ledger
   add column if not exists account_id uuid;
 
@@ -20,6 +22,15 @@ begin
   ) then
     alter table public.general_ledger disable trigger general_ledger_balance_guard;
   end if;
+  if exists (
+    select 1
+    from pg_trigger
+    where tgrelid = 'public.general_ledger'::regclass
+      and tgname = 'general_ledger_integrity_before_write'
+      and not tgisinternal
+  ) then
+    alter table public.general_ledger disable trigger general_ledger_integrity_before_write;
+  end if;
 end
 $guard$;
 
@@ -27,10 +38,13 @@ update public.general_ledger as ledger
 set
   account_code = account.account_code,
   account_id = nullif(to_jsonb(master_account)->>'id', '')::uuid,
-  account_name = case account.account_code
-    when '1-10001' then 'Kas Tunai'
-    when '4-40000' then 'Pendapatan'
-  end
+  debit_amount = coalesce(ledger.debit, 0),
+  credit_amount = coalesce(ledger.credit, 0),
+  account_name = coalesce(
+    nullif(btrim(to_jsonb(master_account)->>'account_name'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'nama_akun'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'name'), '')
+  )
 from public.chart_of_accounts as master_account
 cross join lateral (
   select coalesce(
@@ -72,14 +86,15 @@ alter table public.general_ledger
   alter column transaction_date set default current_date,
   alter column transaction_date set not null;
 
-create unique index if not exists general_ledger_source_line_uidx
-  on public.general_ledger (source_type, source_id, account_name, account_type)
+drop index if exists public.general_ledger_source_line_uidx;
+create index if not exists general_ledger_source_entry_idx
+  on public.general_ledger (source_type, source_id, entry_id)
   where source_id is not null;
 
 with transaction_entries as materialized (
   select
     gen_random_uuid() as entry_id,
-    t.id as source_id,
+    t.id::text as source_id,
     t.date::date as entry_date,
     'Penjualan ' || t.id as description,
     t.total as total,
@@ -98,16 +113,22 @@ with transaction_entries as materialized (
 )
 insert into public.general_ledger
   (entry_id, transaction_date, entry_date, description, account_name, account_type, account_code, account_id,
-   debit, credit, created_by, source_type, source_id)
+   debit, credit, debit_amount, credit_amount, created_by, source_type, source_id)
 select
   entry_id,
   entry_date,
   entry_date,
   description,
-  line.account_name,
+  coalesce(
+    nullif(btrim(to_jsonb(master_account)->>'account_name'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'nama_akun'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'name'), '')
+  ),
   line.account_type,
   line.account_code,
   nullif(to_jsonb(master_account)->>'id', '')::uuid,
+  line.debit,
+  line.credit,
   line.debit,
   line.credit,
   created_by,
@@ -117,23 +138,21 @@ from transaction_entries
 cross join lateral (
   values
     (
-      case when method = 'Cash' then 'Kas Tunai' else 'Bank' end,
+      case when method = 'Cash' then '1-10001' else '1-10002' end,
       'asset',
-      case when method = 'Cash' then '1-10001' end,
       total::numeric,
       0::numeric
     ),
     (
-      'Pendapatan',
+      '4-40000',
       'revenue',
-      case when method = 'Cash' then '4-40000' end,
       0::numeric,
       total::numeric
     ),
-    ('Beban HPP', 'expense', null::text, cost_of_goods, 0::numeric),
-    ('Persediaan bahan baku', 'asset', null::text, 0::numeric, cost_of_goods)
-) as line(account_name, account_type, account_code, debit, credit)
-left join lateral (
+    ('5-50000', 'expense', cost_of_goods, 0::numeric),
+    ('1-10003', 'asset', 0::numeric, cost_of_goods)
+) as line(account_code, account_type, debit, credit)
+join lateral (
   select account.*
   from public.chart_of_accounts as account
   where coalesce(
@@ -143,14 +162,19 @@ left join lateral (
     nullif(to_jsonb(account)->>'kode', '')
   ) = line.account_code
   limit 1
-) as master_account on line.account_code is not null
-where line.debit > 0 or line.credit > 0
-on conflict do nothing;
+) as master_account on true
+where (line.debit > 0 or line.credit > 0)
+  and not exists (
+    select 1
+    from public.general_ledger existing
+    where existing.source_type = 'transaction'
+      and existing.source_id = transaction_entries.source_id
+  );
 
 with purchase_entries as materialized (
   select
     gen_random_uuid() as entry_id,
-    p.id as source_id,
+    p.id::text as source_id,
     p.date::date as entry_date,
     'Pembelian persediaan ' || p.id as description,
     p.total_cost as amount,
@@ -159,15 +183,23 @@ with purchase_entries as materialized (
   where p.total_cost > 0
 )
 insert into public.general_ledger
-  (entry_id, transaction_date, entry_date, description, account_name, account_type, debit, credit,
-   created_by, source_type, source_id)
+  (entry_id, transaction_date, entry_date, description, account_name, account_type, account_code, account_id,
+   debit, credit, debit_amount, credit_amount, created_by, source_type, source_id)
 select
   entry_id,
   entry_date,
   entry_date,
   description,
-  line.account_name,
+  coalesce(
+    nullif(btrim(to_jsonb(master_account)->>'account_name'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'nama_akun'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'name'), '')
+  ),
   line.account_type,
+  line.account_code,
+  nullif(to_jsonb(master_account)->>'id', '')::uuid,
+  line.debit,
+  line.credit,
   line.debit,
   line.credit,
   created_by,
@@ -176,33 +208,80 @@ select
 from purchase_entries
 cross join lateral (
   values
-    ('Persediaan bahan baku', 'asset', amount::numeric, 0::numeric),
-    ('Kas', 'asset', 0::numeric, amount::numeric)
-) as line(account_name, account_type, debit, credit)
-on conflict do nothing;
+    ('1-10003', 'asset', amount::numeric, 0::numeric),
+    ('1-10001', 'asset', 0::numeric, amount::numeric)
+) as line(account_code, account_type, debit, credit)
+join lateral (
+  select account.*
+  from public.chart_of_accounts as account
+  where coalesce(
+    nullif(to_jsonb(account)->>'account_code', ''),
+    nullif(to_jsonb(account)->>'kode_akun', ''),
+    nullif(to_jsonb(account)->>'code', ''),
+    nullif(to_jsonb(account)->>'kode', '')
+  ) = line.account_code
+  limit 1
+) as master_account on true
+where not exists (
+  select 1
+  from public.general_ledger existing
+  where existing.source_type = 'purchase'
+    and existing.source_id = purchase_entries.source_id
+);
 
 with expense_entries as materialized (
   select
     gen_random_uuid() as entry_id,
-    e.id as source_id,
+    e.id::text as source_id,
     e.date::date as entry_date,
     coalesce(nullif(btrim(e.description), ''), 'Pengeluaran ' || e.category) as description,
-    e.category as account_name,
+    coalesce(
+      case
+        when exists (
+          select 1
+          from public.chart_of_accounts account
+          where coalesce(
+            nullif(to_jsonb(account)->>'account_code', ''),
+            nullif(to_jsonb(account)->>'kode_akun', ''),
+            nullif(to_jsonb(account)->>'code', ''),
+            nullif(to_jsonb(account)->>'kode', '')
+          ) = category.account_code
+        ) then category.account_code
+      end,
+      '6-9999'
+    ) as expense_account_code,
     e.amount as amount,
-    e."userId" as created_by
+    e."userId" as created_by,
+    e.category
   from public.expenses e
+  left join lateral (
+    select nullif(btrim(expense_category.account_code), '') as account_code
+    from public.expense_categories expense_category
+    where expense_category.id::text = to_jsonb(e)->>'category_id'
+       or lower(btrim(expense_category.name)) = lower(btrim(e.category))
+    order by (expense_category.id::text = to_jsonb(e)->>'category_id') desc
+    limit 1
+  ) category on true
   where e.amount > 0
 )
 insert into public.general_ledger
-  (entry_id, transaction_date, entry_date, description, account_name, account_type, debit, credit,
-   created_by, source_type, source_id)
+  (entry_id, transaction_date, entry_date, description, account_name, account_type, account_code, account_id,
+   debit, credit, debit_amount, credit_amount, created_by, source_type, source_id)
 select
   entry_id,
   entry_date,
   entry_date,
   description,
-  line.account_name,
+  coalesce(
+    nullif(btrim(to_jsonb(master_account)->>'account_name'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'nama_akun'), ''),
+    nullif(btrim(to_jsonb(master_account)->>'name'), '')
+  ),
   line.account_type,
+  line.account_code,
+  nullif(to_jsonb(master_account)->>'id', '')::uuid,
+  line.debit,
+  line.credit,
   line.debit,
   line.credit,
   created_by,
@@ -211,10 +290,80 @@ select
 from expense_entries
 cross join lateral (
   values
-    (account_name, 'expense', amount::numeric, 0::numeric),
-    ('Kas', 'asset', 0::numeric, amount::numeric)
-) as line(account_name, account_type, debit, credit)
-on conflict do nothing;
+    (expense_account_code, 'expense', amount::numeric, 0::numeric),
+    ('1-10001', 'asset', 0::numeric, amount::numeric)
+) as line(account_code, account_type, debit, credit)
+join lateral (
+  select account.*
+  from public.chart_of_accounts as account
+  where coalesce(
+    nullif(to_jsonb(account)->>'account_code', ''),
+    nullif(to_jsonb(account)->>'kode_akun', ''),
+    nullif(to_jsonb(account)->>'code', ''),
+    nullif(to_jsonb(account)->>'kode', '')
+  ) = line.account_code
+  limit 1
+) as master_account on true
+where not exists (
+  select 1
+  from public.general_ledger existing
+  where existing.source_type = 'expense'
+    and existing.source_id = expense_entries.source_id
+);
+
+do $verify_backfill$
+declare
+  v_invalid_sources text;
+begin
+  with expected_sources as (
+    select 'transaction'::text as source_type, t.id::text as source_id
+    from public.transactions t
+    cross join lateral (
+      select sum(
+        coalesce(nullif(item ->> 'hpp', '')::numeric, 0)
+        * coalesce(nullif(item ->> 'qty', '')::numeric, 0)
+      ) as amount
+      from jsonb_array_elements(coalesce(t.items_json, '[]'::jsonb)) as item
+    ) cost
+    where t.total > 0 or coalesce(cost.amount, 0) > 0
+    union all
+    select 'purchase', p.id::text
+    from public.purchases p
+    where p.total_cost > 0
+    union all
+    select 'expense', e.id::text
+    from public.expenses e
+    where e.amount > 0
+  ),
+  ledger_totals as (
+    select
+      source_type,
+      source_id,
+      count(*) as row_count,
+      count(distinct entry_id) as entry_count,
+      sum(coalesce(nullif(debit_amount, 0), debit, 0)) as debit_total,
+      sum(coalesce(nullif(credit_amount, 0), credit, 0)) as credit_total
+    from public.general_ledger
+    where source_type in ('transaction', 'purchase', 'expense')
+      and source_id is not null
+    group by source_type, source_id
+  )
+  select string_agg(expected.source_type || ':' || expected.source_id, ', ')
+    into v_invalid_sources
+  from expected_sources expected
+  left join ledger_totals totals
+    on totals.source_type = expected.source_type
+   and totals.source_id = expected.source_id
+  where coalesce(totals.row_count, 0) = 0
+     or coalesce(totals.entry_count, 0) <> 1
+     or abs(coalesce(totals.debit_total, 0) - coalesce(totals.credit_total, 0)) >= 0.01;
+
+  if v_invalid_sources is not null then
+    raise exception 'Backfill general_ledger tidak lengkap/tidak seimbang untuk sumber: %',
+      v_invalid_sources;
+  end if;
+end
+$verify_backfill$;
 
 create or replace view public.view_balance_sheet as
 with account_balances as (
@@ -267,6 +416,15 @@ begin
       and not tgisinternal
   ) then
     alter table public.general_ledger enable trigger general_ledger_balance_guard;
+  end if;
+  if exists (
+    select 1
+    from pg_trigger
+    where tgrelid = 'public.general_ledger'::regclass
+      and tgname = 'general_ledger_integrity_before_write'
+      and not tgisinternal
+  ) then
+    alter table public.general_ledger enable trigger general_ledger_integrity_before_write;
   end if;
 end
 $guard$;

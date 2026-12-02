@@ -50,118 +50,13 @@ drop trigger if exists trigger_record_sales_ledger on public.transactions;
 drop trigger if exists trigger_record_purchase on public.purchases;
 
 -- ----------------------------------------------------------------------------
--- 2. Versi benar dari record_sales_to_ledger_clean()
---    - sumber data : public.transactions
---    - tanggal     : transaction_date (bukan "date")
---    - nominal     : debit/credit DAN debit_amount/credit_amount
---    - jurnal seimbang: Kas/Bank + Pendapatan + Beban HPP + Persediaan
---    - idempoten   : tidak menulis ulang bila jurnal transaksi sudah ada
+-- 2. Nonaktifkan writer POS legacy. Backend FastAPI adalah satu-satunya writer.
 -- ----------------------------------------------------------------------------
 create or replace function public.record_sales_to_ledger_clean()
 returns trigger
 language plpgsql
-security definer
-set search_path = public
 as $$
-declare
-  v_entry_id    uuid := gen_random_uuid();
-  v_date        date;
-  v_total       numeric(16, 2) := 0;
-  v_hpp         numeric(16, 2) := 0;
-  v_cash_code   text;
-  v_cash_name   text;
-  v_description text;
 begin
-  -- Jangan menulis ganda bila backend sudah mencatat jurnal transaksi ini.
-  if exists (
-    select 1
-    from public.general_ledger as ledger
-    where ledger.source_type = 'transaction'
-      and ledger.source_id = new.id
-  ) then
-    return new;
-  end if;
-
-  v_date := coalesce(new.date::date, new."orderTime"::date, current_date);
-  v_total := coalesce(new.total, 0)::numeric(16, 2);
-  if v_total <= 0 then
-    return new;
-  end if;
-
-  if new.method = 'Cash' then
-    v_cash_code := '1-10001';
-    v_cash_name := 'Kas Tunai';
-  else
-    v_cash_code := '1-10002';
-    v_cash_name := 'Bank';
-  end if;
-
-  if new.items_json is not null
-     and jsonb_typeof(new.items_json) = 'array'
-     and jsonb_array_length(new.items_json) > 0 then
-    select coalesce(sum(
-             coalesce(nullif(item ->> 'hpp', '')::numeric, 0)
-             * coalesce(nullif(item ->> 'qty', '')::numeric, 0)
-           ), 0)
-    into v_hpp
-    from jsonb_array_elements(new.items_json) as item;
-  end if;
-
-  v_description := 'Penjualan ' || new.id;
-
-  -- Debit: kas / bank bertambah
-  insert into public.general_ledger (
-    entry_id, transaction_date, entry_date, description,
-    account_name, account_type, account_code, account_id,
-    debit, credit, debit_amount, credit_amount,
-    created_by, source_type, source_id, reference_number
-  ) values (
-    v_entry_id, v_date, v_date, v_description,
-    v_cash_name, 'asset', v_cash_code, null,
-    v_total, 0, v_total, 0,
-    new."userId", 'transaction', new.id, new.id
-  );
-
-  -- Kredit: pendapatan
-  insert into public.general_ledger (
-    entry_id, transaction_date, entry_date, description,
-    account_name, account_type, account_code, account_id,
-    debit, credit, debit_amount, credit_amount,
-    created_by, source_type, source_id, reference_number
-  ) values (
-    v_entry_id, v_date, v_date, v_description,
-    'Pendapatan', 'revenue', '4-40000', null,
-    0, v_total, 0, v_total,
-    new."userId", 'transaction', new.id, new.id
-  );
-
-  -- Debit HPP & kredit persediaan (agar jurnal seimbang)
-  if v_hpp > 0 then
-    insert into public.general_ledger (
-      entry_id, transaction_date, entry_date, description,
-      account_name, account_type, account_code, account_id,
-      debit, credit, debit_amount, credit_amount,
-      created_by, source_type, source_id, reference_number
-    ) values (
-      v_entry_id, v_date, v_date, v_description,
-      'Beban HPP', 'expense', '5-50000', null,
-      v_hpp, 0, v_hpp, 0,
-      new."userId", 'transaction', new.id, new.id
-    );
-
-    insert into public.general_ledger (
-      entry_id, transaction_date, entry_date, description,
-      account_name, account_type, account_code, account_id,
-      debit, credit, debit_amount, credit_amount,
-      created_by, source_type, source_id, reference_number
-    ) values (
-      v_entry_id, v_date, v_date, v_description,
-      'Persediaan bahan baku', 'asset', '1-10003', null,
-      0, v_hpp, 0, v_hpp,
-      new."userId", 'transaction', new.id, new.id
-    );
-  end if;
-
   return new;
 end;
 $$;
@@ -199,49 +94,13 @@ end;
 $$;
 
 -- ----------------------------------------------------------------------------
--- 5. Versi benar dari fn_auto_balance_journal()
---    Fungsi lama memakai kolom general_ledger.transaction_id yang tidak ada.
---    Penyeimbang per transaksi memakai reference_number.
+-- 5. Nonaktifkan penambal saldo legacy; ketidakseimbangan harus gagal commit.
 -- ----------------------------------------------------------------------------
 create or replace function public.fn_auto_balance_journal()
 returns trigger
 language plpgsql
-security definer
-set search_path = public
 as $$
-declare
-  v_total_debit  numeric;
-  v_total_credit numeric;
-  v_selisih      numeric;
 begin
-  select coalesce(sum(coalesce(nullif(debit_amount, 0), debit, 0)), 0),
-         coalesce(sum(coalesce(nullif(credit_amount, 0), credit, 0)), 0)
-  into v_total_debit, v_total_credit
-  from public.general_ledger
-  where reference_number = new.reference_number;
-
-  v_selisih := v_total_debit - v_total_credit;
-
-  if v_selisih > 0 then
-    insert into public.general_ledger (
-      transaction_date, entry_date, reference_number, account_code, account_name,
-      account_type, debit, credit, debit_amount, credit_amount
-    ) values (
-      new.transaction_date, new.transaction_date, new.reference_number,
-      '41999', 'Pendapatan Belum Dialokasikan (Pajak/Biaya)', 'revenue',
-      0, v_selisih, 0, v_selisih
-    );
-  elsif v_selisih < 0 then
-    insert into public.general_ledger (
-      transaction_date, entry_date, reference_number, account_code, account_name,
-      account_type, debit, credit, debit_amount, credit_amount
-    ) values (
-      new.transaction_date, new.transaction_date, new.reference_number,
-      '41999', 'Pendapatan Belum Dialokasikan (Pajak/Biaya)', 'revenue',
-      abs(v_selisih), 0, abs(v_selisih), 0
-    );
-  end if;
-
   return new;
 end;
 $$;

@@ -43,9 +43,9 @@ def _journal_body(account_code):
 
 def test_create_finance_journal_persists_selected_account_code(monkeypatch):
     accounts = [
-        {"account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
-        {"account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
-        {"account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+        {"id": "cash-id", "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"id": "bank-id", "account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
+        {"id": "revenue-id", "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
     ]
 
     class FakeConnection:
@@ -54,7 +54,8 @@ def test_create_finance_journal_persists_selected_account_code(monkeypatch):
         def transaction(self):
             return AsyncContext()
 
-        async def executemany(self, _query, rows):
+        async def executemany(self, query, rows):
+            self.sql = query
             self.rows = list(rows)
 
     connection = FakeConnection()
@@ -81,13 +82,19 @@ def test_create_finance_journal_persists_selected_account_code(monkeypatch):
 
     assert connection.rows[0][3:6] == ("Kas", "asset", "1-10002")
     assert connection.rows[1][3:6] == ("Pendapatan", "revenue", "4-40000")
+    assert connection.rows[0][6] == "bank-id"
+    assert connection.rows[0][7:9] == (Decimal("100"), Decimal("0"))
+    assert connection.rows[0][10] == str(connection.rows[0][0])
+    assert connection.rows[0][0] == connection.rows[1][0]
+    assert "debit, credit, debit_amount, credit_amount" in connection.sql
+    assert "values ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $8, $9" in connection.sql
 
 
 def test_create_finance_journal_rejects_ambiguous_legacy_account_name(monkeypatch):
     accounts = [
-        {"account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
-        {"account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
-        {"account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+        {"id": "cash-id", "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"id": "bank-id", "account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
+        {"id": "revenue-id", "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
     ]
 
     class FakePool:

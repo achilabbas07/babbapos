@@ -29,10 +29,14 @@ def _function_body() -> str:
 
 def test_trigger_writes_one_shared_entry_id_for_both_journal_legs():
     body = _function_body()
-    assert "v_entry_id     uuid := gen_random_uuid()" in body
+    assert "v_entry_id     uuid;" in body
+    assert "v_entry_id := gen_random_uuid();" in body
     # Kedua baris insert wajib memakai v_entry_id yang sama, bukan DEFAULT.
     insert_values = body.split("values", 1)[1]
     assert insert_values.count("v_entry_id") == 2
+    assert "source_type, source_id" in body
+    assert "'cash_movement', new.id::text" in body
+    assert "debit, credit, debit_amount, credit_amount" in body
 
 
 def test_movement_payload_accepts_active_shift_id_and_rejects_non_positive_amount():

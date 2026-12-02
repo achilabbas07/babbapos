@@ -65,6 +65,8 @@ def test_cash_flow_report_classifies_equity_as_cff_and_asset_9_as_cfi():
             assert "funding.account_code like '3-%'" in query
             assert "funding.account_code like '9-%'" in query
             assert "funding.entry_id is not distinct from ledger.entry_id" in query
+            assert "coalesce(ledger.source_type, '') = ''" in query
+            assert "operating.account_code like '4-%'" in query
             return {"total_kas_masuk": Decimal("7344000.00")}
 
     report = asyncio.run(get_laporan_arus_kas(FakeConnection(), start_date, end_date))

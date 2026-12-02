@@ -4,6 +4,8 @@ from decimal import Decimal
 import re
 from uuid import UUID
 
+import pytest
+
 from finance import (
     account_type_from_category,
     expense_account_codes,
@@ -681,20 +683,36 @@ def test_qris_and_mdr_lines_keep_master_account_codes_and_names():
     class FakeConnection:
         rows = []
 
-        async def fetch(self, query, account_codes):
+        class AsyncContext:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+        def transaction(self):
+            return self.AsyncContext()
+
+        async def fetchval(self, _query, _lock_key):
+            return None
+
+        async def fetch(self, query, *args):
+            if "from public.general_ledger" in query:
+                return []
             names = {
-                "1-10002": "Kas Bank / QRIS",
-                "4-40000": "Penjualan",
-                "6-60203": "Beban Administrasi Bank",
+                "1-10002": ("Kas Bank / QRIS", "asset"),
+                "4-40000": ("Pendapatan", "revenue"),
+                "6-60203": ("Beban Administrasi Bank", "expense"),
             }
             return [
                 {
                     "account_code": code,
                     "account_name": name,
+                    "account_category": category,
                     "account_id": UUID(f"00000000-0000-0000-0000-{index:012d}"),
                 }
-                for index, (code, name) in enumerate(names.items(), start=1)
-                if code in account_codes
+                for index, (code, (name, category)) in enumerate(names.items(), start=1)
+                if code in args[0]
             ]
 
         async def executemany(self, query, rows):
@@ -1016,16 +1034,31 @@ def test_purchase_payment_uses_selected_funding_account():
 
 
 def test_post_finance_source_sets_required_transaction_date():
+    class AsyncContext:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
     class FakeConnection:
         sql = ""
         rows = []
 
-        async def fetch(self, sql, account_codes):
+        def transaction(self):
+            return AsyncContext()
+
+        async def fetchval(self, sql, _lock_key):
+            assert "pg_advisory_xact_lock" in sql
+
+        async def fetch(self, sql, *args):
+            if "from public.general_ledger" in sql:
+                return []
             assert "from public.chart_of_accounts" in sql
-            assert account_codes == ["1-10001", "4-40000"]
+            assert args[0] == ["1-10001", "4-40000"]
             return [
-                {"account_code": "1-10001", "account_id": UUID("00000000-0000-0000-0000-000000000001")},
-                {"account_code": "4-40000", "account_id": UUID("00000000-0000-0000-0000-000000000002")},
+                {"account_code": "1-10001", "account_name": "Kas Tunai", "account_category": "asset", "account_id": UUID("00000000-0000-0000-0000-000000000001")},
+                {"account_code": "4-40000", "account_name": "Pendapatan", "account_category": "revenue", "account_id": UUID("00000000-0000-0000-0000-000000000002")},
             ]
 
         async def executemany(self, sql, rows):
@@ -1072,6 +1105,27 @@ def test_post_finance_source_uses_fallback_for_missing_description():
     class FakeConnection:
         rows = []
 
+        class AsyncContext:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+        def transaction(self):
+            return self.AsyncContext()
+
+        async def fetchval(self, _sql, _lock_key):
+            return None
+
+        async def fetch(self, sql, *_args):
+            if "from public.general_ledger" in sql:
+                return []
+            return [
+                {"account_code": "1-10001", "account_name": "Kas Tunai", "account_category": "asset", "account_id": None},
+                {"account_code": "4-40000", "account_name": "Pendapatan", "account_category": "revenue", "account_id": None},
+            ]
+
         async def executemany(self, sql, rows):
             self.rows = list(rows)
 
@@ -1083,54 +1137,104 @@ def test_post_finance_source_uses_fallback_for_missing_description():
         date(2026, 10, 30),
         None,
         "USR-ADMIN",
-        [("Kas Tunai", "asset", Decimal("100"), Decimal("0"))],
+        [
+            ("Kas Tunai", "asset", Decimal("100"), Decimal("0")),
+            ("Pendapatan", "revenue", Decimal("0"), Decimal("100")),
+        ],
+        ["1-10001", "4-40000"],
     ))
 
     assert connection.rows[0][3] == "Transaksi Kasir POS - TRX-TEST"
 
 
-def test_post_finance_source_fills_missing_transaction_account_names():
+def test_post_finance_source_rejects_unbalanced_journal_before_database_write():
     class FakeConnection:
-        rows = []
+        writes = 0
 
-        async def fetch(self, sql, account_codes):
-            assert account_codes == ["4-40000"]
-            return []
+        class AsyncContext:
+            async def __aenter__(self):
+                return self
 
-        async def executemany(self, sql, rows):
-            self.rows = list(rows)
+            async def __aexit__(self, *_args):
+                return False
+
+        def transaction(self):
+            return self.AsyncContext()
+
+        async def executemany(self, _sql, _rows):
+            self.writes += 1
 
     connection = FakeConnection()
-    asyncio.run(post_finance_source(
-        connection,
-        "transaction",
-        "TRX-TEST",
-        date(2026, 10, 30),
-        "Penjualan TRX-TEST",
-        "USR-ADMIN",
-        [
-            (None, "asset", Decimal("100"), Decimal("0")),
-            (None, "revenue", Decimal("0"), Decimal("100")),
-        ],
-    ))
+    with pytest.raises(ValueError, match="tidak seimbang"):
+        asyncio.run(post_finance_source(
+            connection,
+            "transaction",
+            "TRX-TEST",
+            date(2026, 10, 30),
+            "Penjualan TRX-TEST",
+            "USR-ADMIN",
+            [("Kas Tunai", "asset", Decimal("100"), Decimal("0"))],
+        ))
 
-    assert [row[4] for row in connection.rows] == ["Kas Tunai", "Pendapatan"]
-    assert [row[6] for row in connection.rows] == [None, "4-40000"]
+    assert connection.writes == 0
 
 
-def test_post_finance_source_keeps_posting_when_master_account_uuid_is_missing():
+def test_post_finance_source_is_idempotent_for_an_existing_valid_source():
+    existing_entry_id = UUID("00000000-0000-0000-0000-000000000123")
+
     class FakeConnection:
-        async def fetch(self, sql, account_codes):
-            return []
+        writes = 0
 
-        async def executemany(self, sql, rows):
-            self.rows = list(rows)
+        class AsyncContext:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+        def transaction(self):
+            return self.AsyncContext()
+
+        async def fetchval(self, _sql, _lock_key):
+            return None
+
+        async def fetch(self, sql, *_args):
+            if "from public.general_ledger" in sql:
+                return [
+                    {
+                        "entry_id": existing_entry_id,
+                        "account_code": "1-10001",
+                        "account_name": "Kas Tunai",
+                        "account_type": "asset",
+                        "debit": Decimal("100.00"),
+                        "credit": Decimal("0.00"),
+                        "debit_amount": Decimal("100.00"),
+                        "credit_amount": Decimal("0.00"),
+                    },
+                    {
+                        "entry_id": existing_entry_id,
+                        "account_code": "4-40000",
+                        "account_name": "Pendapatan",
+                        "account_type": "revenue",
+                        "debit": Decimal("0.00"),
+                        "credit": Decimal("100.00"),
+                        "debit_amount": Decimal("0.00"),
+                        "credit_amount": Decimal("100.00"),
+                    },
+                ]
+            return [
+                {"account_code": "1-10001", "account_name": "Kas Tunai", "account_category": "asset"},
+                {"account_code": "4-40000", "account_name": "Pendapatan", "account_category": "revenue"},
+            ]
+
+        async def executemany(self, _sql, _rows):
+            self.writes += 1
 
     connection = FakeConnection()
-    asyncio.run(post_finance_source(
+    result = asyncio.run(post_finance_source(
         connection,
         "transaction",
-        "TRX-TEST",
+        "TRX-EXISTING",
         date(2026, 10, 30),
         "Penjualan test",
         "USR-ADMIN",
@@ -1141,9 +1245,47 @@ def test_post_finance_source_keeps_posting_when_master_account_uuid_is_missing()
         ["1-10001", "4-40000"],
     ))
 
-    assert [row[4] for row in connection.rows] == ["Kas Tunai", "Pendapatan"]
-    assert [row[6] for row in connection.rows] == ["1-10001", "4-40000"]
-    assert [row[7] for row in connection.rows] == [None, None]
+    assert result == existing_entry_id
+    assert connection.writes == 0
+
+
+def test_post_finance_source_rejects_unmapped_accounts():
+    class FakeConnection:
+        class AsyncContext:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+        def transaction(self):
+            return self.AsyncContext()
+
+        async def fetchval(self, _sql, _lock_key):
+            return None
+
+        async def fetch(self, _sql, *_args):
+            return []
+
+        async def executemany(self, sql, rows):
+            self.rows = list(rows)
+
+    connection = FakeConnection()
+    with pytest.raises(ValueError, match="tidak ditemukan"):
+        asyncio.run(post_finance_source(
+            connection,
+            "transaction",
+            "TRX-TEST",
+            date(2026, 10, 30),
+            "Penjualan test",
+            "USR-ADMIN",
+            [
+                ("Kas Tunai", "asset", Decimal("100"), Decimal("0")),
+                ("Pendapatan", "revenue", Decimal("0"), Decimal("100")),
+            ],
+            ["1-10001", "4-40000"],
+        ))
+
 
 
 def test_dashboard_neraca_kas_reads_summary_view():

@@ -160,6 +160,25 @@ export const dateToIso = (d) => (d ? new Date(`${d}T12:00:00`).toISOString() : n
 // dihitung dari instant UTC + 8 jam, BUKAN dari waktu lokal perangkat.
 export const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
 
+// Tanggal kalender WITA (YYYY-MM-DD) yang tidak bergantung zona waktu
+// perangkat. Dipakai untuk nilai default filter tanggal (mis. Laporan Arus
+// Kas) agar tidak bergeser satu hari ketika perangkat memakai zona lain.
+export const witaDateStr = (value = new Date()) => {
+  const base = value instanceof Date ? value.getTime() : Date.parse(value);
+  if (!Number.isFinite(base)) return "";
+  const wita = new Date(base + WITA_OFFSET_MS);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${wita.getUTCFullYear()}-${pad(wita.getUTCMonth() + 1)}-${pad(wita.getUTCDate())}`;
+};
+
+export const witaTodayStr = () => witaDateStr(new Date());
+
+// Tanggal pertama bulan berjalan menurut kalender WITA.
+export const witaFirstOfMonthStr = (value = new Date()) => {
+  const today = witaDateStr(value);
+  return today ? `${today.slice(0, 7)}-01` : "";
+};
+
 // Timestamp ISO ber-offset WITA (+08:00) untuk penginputan yang hanya memilih
 // TANGGAL (tanpa jam). Tanggal kalender diambil dari `dateStr` (YYYY-MM-DD),
 // sedangkan jam/menit/detik diambil dari WAKTU SAAT INI (jam dinding WITA).

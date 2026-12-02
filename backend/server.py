@@ -2267,6 +2267,7 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
     accounts = await db.pool.fetch(
         """
         select
+          id,
           account_name,
           account_code,
           account_category
@@ -2277,10 +2278,15 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
         account_names,
         account_codes,
     )
-    accounts_by_code = {row["account_code"]: row for row in accounts}
+    accounts_by_code = {}
     accounts_by_name = {}
     for row in accounts:
-        accounts_by_name.setdefault(row["account_name"], []).append(row)
+        code = str(row["account_code"] or "").strip()
+        name = str(row["account_name"] or "").strip()
+        if not code or not name or code in accounts_by_code:
+            raise HTTPException(422, "Chart of accounts memiliki kode/nama kosong atau kode akun duplikat.")
+        accounts_by_code[code] = row
+        accounts_by_name.setdefault(name, []).append(row)
 
     resolved_lines = []
     for line in body.lines:
@@ -2312,23 +2318,34 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
             account["account_name"],
             line.accountType,
             account["account_code"],
+            account["id"],
             line.debit,
             line.credit,
             user.id,
+            str(entry_id),
         )
         for line, account in resolved_lines
     ]
-    async with db.pool.acquire() as connection:
-        async with connection.transaction():
-            await connection.executemany(
-                """
-                insert into public.general_ledger
-                                    (entry_id, transaction_date, entry_date, description, account_name, account_type, account_code,
-                                     debit, credit, debit_amount, credit_amount, created_by)
-                                values ($1, $2, $2, $3, $4, $5, $6, $7, $8, $7, $8, $9)
-                """,
-                values,
-            )
+    try:
+        async with db.pool.acquire() as connection:
+            async with connection.transaction():
+                await connection.executemany(
+                    """
+                    insert into public.general_ledger
+                      (entry_id, transaction_date, entry_date, description, account_name, account_type,
+                       account_code, account_id, debit, credit, debit_amount, credit_amount,
+                       created_by, source_id)
+                    values ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $8, $9, $10, $11)
+                    """,
+                    values,
+                )
+    except Exception:
+        logger.exception(
+            "Gagal menulis jurnal manual general_ledger "
+            "source_type=NULL source_id=%s entry_id=%s",
+            entry_id, entry_id,
+        )
+        raise
     return {"entryId": str(entry_id), "rowsInserted": len(values)}
 
 

@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
+load_dotenv(ROOT_DIR.parent / ".env")
 
 import os  # noqa: E402
 from datetime import date, datetime, time, timezone, timedelta  # noqa: E402
@@ -16,7 +17,18 @@ from pgdb import PGDatabase  # noqa: E402
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field  # noqa: E402
 from pymongo import ReturnDocument  # noqa: E402
 
-db = PGDatabase(os.environ["DATABASE_URL"])
+DATABASE_URL = (
+    os.getenv("SUPABASE_POOLER_URL")
+    or os.getenv("SUPABASE_DB_URL")
+    or os.getenv("DATABASE_URL")
+)
+if not DATABASE_URL:
+    raise RuntimeError(
+        "URL database belum disetel. Tambahkan SUPABASE_POOLER_URL atau "
+        "SUPABASE_DB_URL ke backend/.env; DATABASE_URL tetap didukung."
+    )
+
+db = PGDatabase(DATABASE_URL)
 client = db
 
 JWT_ALGORITHM = "HS256"

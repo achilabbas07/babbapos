@@ -2131,141 +2131,290 @@ async def post_finance_source(
     lines: Sequence[JournalLine],
     account_codes: Optional[Sequence[Optional[str]]] = None,
     reference_number: Optional[str] = None,
-) -> None:
+) -> Any:
     if not lines:
-        return
-    description = description.strip() if isinstance(description, str) else ""
-    if not description:
-        description_label = "Transaksi Kasir POS" if source_type == "transaction" else source_type.replace("_", " ").capitalize()
-        description = f"{description_label} - {source_id}"
+        return None
+
+    source_type = str(source_type or "").strip()
+    source_id = str(source_id or "").strip()
+    if not source_type or not source_id:
+        raise ValueError("source_type dan source_id wajib diisi untuk jurnal general ledger.")
     if account_codes is not None and len(account_codes) != len(lines):
         raise ValueError("Kode akun harus sesuai dengan jumlah baris jurnal.")
-    reference_number = (
-        reference_number.strip()
-        if isinstance(reference_number, str) and reference_number.strip()
-        else source_id
-    )
-
-    def _effective_account_code(
-        index: int,
-        account_name: Optional[str],
-        account_type: str,
-        debit: Any,
-        credit: Any,
-    ) -> Optional[str]:
-        code = account_codes[index] if account_codes is not None else None
-        if not code and source_type == "transaction":
-            # Penjualan POS tidak boleh jatuh ke akun penampung 41999.
-            if account_type == "revenue" and credit > 0 and debit == 0:
-                return ACCOUNT_PENDAPATAN_ID
-            # Kontra pendapatan: DEBIT pada akun diskon penjualan.
-            if (
-                account_type == "revenue"
-                and debit > 0
-                and credit == 0
-                and account_name == ACCOUNT_DISKON_PENJUALAN_NAME
-            ):
-                return ACCOUNT_DISKON_PENJUALAN_ID
-            if (
-                account_type == "expense"
-                and debit > 0
-                and credit == 0
-                and account_name == "Beban HPP"
-            ):
-                return ACCOUNT_HPP_ID
-        return code
-
-    effective_codes = [
-        _effective_account_code(index, account_name, account_type, debit, credit)
-        for index, (account_name, account_type, debit, credit) in enumerate(lines)
-    ]
-
-    account_ids: dict[str, Any] = {}
-    master_account_names: dict[str, str] = {}
-    required_codes = sorted({code for code in effective_codes if code})
-    if required_codes:
-        accounts = await connection.fetch(
-            """
-            select
-              coalesce(
-                nullif(to_jsonb(account)->>'account_code', ''),
-                nullif(to_jsonb(account)->>'kode_akun', ''),
-                nullif(to_jsonb(account)->>'code', ''),
-                nullif(to_jsonb(account)->>'kode', '')
-              ) as account_code,
-              coalesce(
-                nullif(btrim(to_jsonb(account)->>'nama_akun'), ''),
-                nullif(btrim(to_jsonb(account)->>'account_name'), '')
-              ) as account_name,
-              nullif(to_jsonb(account)->>'id', '')::uuid as account_id
-            from public.chart_of_accounts as account
-            where coalesce(
-              nullif(to_jsonb(account)->>'account_code', ''),
-              nullif(to_jsonb(account)->>'kode_akun', ''),
-              nullif(to_jsonb(account)->>'code', ''),
-              nullif(to_jsonb(account)->>'kode', '')
-            ) = any($1::text[])
-            """,
-            required_codes,
-        )
-        for account in accounts:
-            code = account["account_code"]
-            account_id = account["account_id"]
-            if code in account_ids and account_ids[code] != account_id:
-                raise RuntimeError(f"Kode akun {code} memiliki lebih dari satu akun master.")
-            account_ids[code] = account_id
-            account_name = account.get("account_name")
-            if isinstance(account_name, str) and account_name.strip():
-                master_account_names[code] = account_name.strip()
 
     entry_id = uuid4()
-    account_names_by_code = {
-        "1-10001": "Kas Tunai",
-        "1-10002": "Kas Bank / QRIS",
-        ACCOUNT_PENDAPATAN_ID: "Pendapatan",
-        ACCOUNT_DISKON_PENJUALAN_ID: ACCOUNT_DISKON_PENJUALAN_NAME,
-    }
-    rows = []
-    for index, (account_name, account_type, debit, credit) in enumerate(lines):
-        account_code = effective_codes[index]
-        account_name = (
-            account_names_by_code.get(account_code)
-            or master_account_names.get(account_code)
-            or account_name
-        )
-        if not isinstance(account_name, str) or not account_name.strip():
-            if source_type == "transaction" and account_type == "asset" and debit > 0 and credit == 0:
-                account_name = "Kas Tunai"
-            elif source_type == "transaction" and account_type == "revenue" and credit > 0 and debit == 0:
-                account_name = "Pendapatan"
-        if not isinstance(account_name, str) or not account_name.strip():
-            raise ValueError("Nama akun general ledger wajib diisi.")
-        rows.append((
-            entry_id,
-            entry_date,
-            entry_date,
-            description,
-            account_name,
-            account_type,
-            account_code,
-            account_ids.get(account_code),
-            debit,
-            credit,
-            created_by,
-            source_type,
-            source_id,
-            reference_number,
-        ))
+    try:
+        normalized_lines: list[tuple[Optional[str], str, Decimal, Decimal]] = []
+        total_debit = Decimal("0.00")
+        total_credit = Decimal("0.00")
+        for line in lines:
+            try:
+                account_name, account_type, raw_debit, raw_credit = line
+                debit = Decimal(str(raw_debit)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                credit = Decimal(str(raw_credit)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            except (InvalidOperation, TypeError, ValueError) as error:
+                raise ValueError("Nominal atau baris jurnal tidak valid.") from error
+            if (
+                not debit.is_finite()
+                or not credit.is_finite()
+                or debit < 0
+                or credit < 0
+                or (debit > 0) == (credit > 0)
+            ):
+                raise ValueError("Setiap baris jurnal harus memiliki tepat satu nominal debit/kredit positif.")
+            if not isinstance(account_name, str) or not account_name.strip():
+                raise ValueError("Nama akun general ledger wajib diisi.")
+            if account_type not in {"asset", "liability", "equity", "revenue", "expense"}:
+                raise ValueError(f"Tipe akun general ledger tidak valid: {account_type!r}.")
+            code = account_codes[len(normalized_lines)] if account_codes is not None else None
+            code = str(code).strip() if code is not None else None
+            normalized_lines.append((code or None, account_name.strip(), debit, credit))
+            total_debit += debit
+            total_credit += credit
 
-    await connection.executemany(
-        """
-        insert into public.general_ledger
-          (entry_id, transaction_date, entry_date, description, account_name, account_type, account_code, account_id,
-           debit, credit, debit_amount, credit_amount, created_by, source_type, source_id, reference_number)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9, $10, $11, $12, $13, $14)
-        """,
-        rows,
-    )
+        difference = abs(total_debit - total_credit)
+        if difference >= Decimal("0.01"):
+            logger.error(
+                "Menolak jurnal general_ledger tidak seimbang "
+                "source_type=%s source_id=%s entry_id=%s debit=%s credit=%s selisih=%s",
+                source_type, source_id, entry_id, total_debit, total_credit, difference,
+            )
+            raise ValueError(
+                f"Jurnal tidak seimbang untuk source_type={source_type}, "
+                f"source_id={source_id}, entry_id={entry_id}: "
+                f"debit={total_debit}, credit={total_credit}."
+            )
+
+        description = description.strip() if isinstance(description, str) else ""
+        if not description:
+            label = "Transaksi Kasir POS" if source_type == "transaction" else source_type.replace("_", " ").capitalize()
+            description = f"{label} - {source_id}"
+        if reference_number is None:
+            reference_number = source_id
+        else:
+            reference_number = reference_number.strip() or None
+
+        requested_codes = sorted({code for code, _, _, _ in normalized_lines if code})
+        requested_names = sorted({
+            name.casefold() for _, name, _, _ in normalized_lines
+        })
+
+        async with connection.transaction():
+            lock_key = f"{source_type}\x1f{source_id}"
+            await connection.fetchval(
+                "select pg_advisory_xact_lock(hashtextextended($1, 0))",
+                lock_key,
+            )
+            existing_rows = await connection.fetch(
+                """
+                select
+                  entry_id, account_code, account_name, account_type,
+                  debit, credit, debit_amount, credit_amount
+                from public.general_ledger
+                where source_type = $1 and source_id = $2
+                for update
+                """,
+                source_type,
+                source_id,
+            )
+            if existing_rows:
+                existing_ids = {row["entry_id"] for row in existing_rows}
+                existing_debit = Decimal("0.00")
+                existing_credit = Decimal("0.00")
+                rows_valid = len(existing_ids) == 1 and None not in existing_ids
+                existing_codes: set[str] = set()
+                for row in existing_rows:
+                    try:
+                        debit = Decimal(str(row["debit"]))
+                        credit = Decimal(str(row["credit"]))
+                        debit_amount = Decimal(str(row["debit_amount"]))
+                        credit_amount = Decimal(str(row["credit_amount"]))
+                    except (KeyError, InvalidOperation, TypeError, ValueError):
+                        rows_valid = False
+                        break
+                    rows_valid = rows_valid and (
+                        bool(str(row.get("account_code") or "").strip())
+                        and bool(str(row.get("account_name") or "").strip())
+                        and row.get("account_type") in {"asset", "liability", "equity", "revenue", "expense"}
+                        and debit == debit_amount
+                        and credit == credit_amount
+                        and debit >= 0
+                        and credit >= 0
+                        and (debit > 0) != (credit > 0)
+                    )
+                    existing_codes.add(str(row.get("account_code") or "").strip())
+                    existing_debit += debit
+                    existing_credit += credit
+                if rows_valid:
+                    existing_accounts = await connection.fetch(
+                        """
+                        select
+                          coalesce(
+                            nullif(to_jsonb(account)->>'account_code', ''),
+                            nullif(to_jsonb(account)->>'kode_akun', ''),
+                            nullif(to_jsonb(account)->>'code', ''),
+                            nullif(to_jsonb(account)->>'kode', '')
+                          ) as account_code,
+                          coalesce(
+                            nullif(btrim(to_jsonb(account)->>'account_name'), ''),
+                            nullif(btrim(to_jsonb(account)->>'nama_akun'), ''),
+                            nullif(btrim(to_jsonb(account)->>'name'), '')
+                          ) as account_name,
+                          coalesce(
+                            nullif(btrim(to_jsonb(account)->>'account_category'), ''),
+                            nullif(btrim(to_jsonb(account)->>'kategori_akun'), ''),
+                            nullif(btrim(to_jsonb(account)->>'category'), '')
+                          ) as account_category
+                        from public.chart_of_accounts as account
+                        where coalesce(
+                          nullif(to_jsonb(account)->>'account_code', ''),
+                          nullif(to_jsonb(account)->>'kode_akun', ''),
+                          nullif(to_jsonb(account)->>'code', ''),
+                          nullif(to_jsonb(account)->>'kode', '')
+                        ) = any($1::text[])
+                        """,
+                        sorted(existing_codes),
+                    )
+                    existing_master_by_code = {
+                        str(account.get("account_code") or "").strip(): dict(account)
+                        for account in existing_accounts
+                    }
+                    for row in existing_rows:
+                        code = str(row.get("account_code") or "").strip()
+                        master = existing_master_by_code.get(code)
+                        if (
+                            master is None
+                            or len([
+                                account for account in existing_accounts
+                                if str(account.get("account_code") or "").strip() == code
+                            ]) != 1
+                            or str(master.get("account_name") or "").strip().casefold()
+                            != str(row.get("account_name") or "").strip().casefold()
+                            or account_type_from_category(master.get("account_category"), code)
+                            != row.get("account_type")
+                        ):
+                            rows_valid = False
+                            break
+                if not rows_valid or abs(existing_debit - existing_credit) >= Decimal("0.01"):
+                    logger.error(
+                        "Jurnal sumber yang sudah ada tidak valid "
+                        "source_type=%s source_id=%s entry_ids=%s debit=%s credit=%s",
+                        source_type, source_id, sorted(map(str, existing_ids)),
+                        existing_debit, existing_credit,
+                    )
+                    raise ValueError(
+                        f"Jurnal existing untuk source_type={source_type}, "
+                        f"source_id={source_id} tidak valid; tidak menambah baris."
+                    )
+                return next(iter(existing_ids))
+
+            accounts = await connection.fetch(
+                """
+                select
+                  coalesce(
+                    nullif(to_jsonb(account)->>'account_code', ''),
+                    nullif(to_jsonb(account)->>'kode_akun', ''),
+                    nullif(to_jsonb(account)->>'code', ''),
+                    nullif(to_jsonb(account)->>'kode', '')
+                  ) as account_code,
+                  coalesce(
+                    nullif(btrim(to_jsonb(account)->>'account_name'), ''),
+                    nullif(btrim(to_jsonb(account)->>'nama_akun'), ''),
+                    nullif(btrim(to_jsonb(account)->>'name'), '')
+                  ) as account_name,
+                  coalesce(
+                    nullif(btrim(to_jsonb(account)->>'account_category'), ''),
+                    nullif(btrim(to_jsonb(account)->>'kategori_akun'), ''),
+                    nullif(btrim(to_jsonb(account)->>'category'), '')
+                  ) as account_category,
+                  nullif(to_jsonb(account)->>'id', '')::uuid as account_id
+                from public.chart_of_accounts as account
+                where coalesce(
+                  nullif(to_jsonb(account)->>'account_code', ''),
+                  nullif(to_jsonb(account)->>'kode_akun', ''),
+                  nullif(to_jsonb(account)->>'code', ''),
+                  nullif(to_jsonb(account)->>'kode', '')
+                ) = any($1::text[])
+                   or lower(btrim(coalesce(
+                     to_jsonb(account)->>'account_name',
+                     to_jsonb(account)->>'nama_akun',
+                     to_jsonb(account)->>'name',
+                     ''
+                   ))) = any($2::text[])
+                """,
+                requested_codes,
+                requested_names,
+            )
+
+            accounts_by_code: dict[str, dict[str, Any]] = {}
+            accounts_by_name: dict[str, list[dict[str, Any]]] = {}
+            for raw_account in accounts:
+                account = dict(raw_account)
+                code = str(account.get("account_code") or "").strip()
+                name = str(account.get("account_name") or "").strip()
+                if not code or not name:
+                    raise ValueError("Chart of Accounts memiliki kode atau nama kosong.")
+                if code in accounts_by_code:
+                    raise ValueError(f"Kode akun {code} memiliki lebih dari satu akun master.")
+                accounts_by_code[code] = account
+                accounts_by_name.setdefault(name.casefold(), []).append(account)
+
+            rows = []
+            for index, (requested_code, requested_name, debit, credit) in enumerate(normalized_lines):
+                account = accounts_by_code.get(requested_code) if requested_code else None
+                if account is None and not requested_code:
+                    matches = accounts_by_name.get(requested_name.casefold(), [])
+                    account = matches[0] if len(matches) == 1 else None
+                if account is None:
+                    raise ValueError(
+                        f"Akun general ledger tidak ditemukan atau ambigu: "
+                        f"code={requested_code!r}, name={requested_name!r}."
+                    )
+                account_code = account["account_code"]
+                expected_type = account_type_from_category(
+                    account.get("account_category"),
+                    account_code,
+                )
+                if expected_type is None or expected_type != lines[index][1]:
+                    raise ValueError(
+                        f"Tipe akun {requested_name!r} tidak sesuai Chart of Accounts "
+                        f"(code={account_code}, expected={expected_type!r})."
+                    )
+                rows.append((
+                    entry_id,
+                    entry_date,
+                    entry_date,
+                    description,
+                    account["account_name"],
+                    lines[index][1],
+                    account_code,
+                    account.get("account_id"),
+                    debit,
+                    credit,
+                    created_by,
+                    source_type,
+                    source_id,
+                    reference_number,
+                ))
+
+            await connection.executemany(
+                """
+                insert into public.general_ledger
+                  (entry_id, transaction_date, entry_date, description, account_name, account_type,
+                   account_code, account_id, debit, credit, debit_amount, credit_amount,
+                   created_by, source_type, source_id, reference_number)
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9, $10, $11, $12, $13, $14)
+                """,
+                rows,
+            )
+        return entry_id
+    except Exception:
+        logger.exception(
+            "Gagal menulis jurnal general_ledger "
+            "source_type=%s source_id=%s entry_id=%s",
+            source_type, source_id, entry_id,
+        )
+        raise
 
 
 async def get_laporan_arus_kas(

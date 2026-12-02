@@ -11,15 +11,51 @@ config = context.config
 
 import os  # noqa: E402
 from pathlib import Path  # noqa: E402
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
-load_dotenv(Path(__file__).resolve().parent.parent / ".env")
-database_url = os.getenv("DATABASE_URL")
+backend_dir = Path(__file__).resolve().parent.parent
+load_dotenv(backend_dir / ".env")
+load_dotenv(backend_dir.parent / ".env")
+
+database_url = (
+    os.getenv("ALEMBIC_DATABASE_URL")
+    or os.getenv("SUPABASE_POOLER_URL")
+    or os.getenv("SUPABASE_DB_URL")
+    or os.getenv("DATABASE_URL")
+)
 if not database_url:
     raise RuntimeError(
-        "DATABASE_URL belum disetel. Tambahkan URL koneksi PostgreSQL ke backend/.env; "
-        "SUPABASE_URL adalah URL API dan tidak dapat digunakan oleh Alembic."
+        "URL database belum disetel. Tambahkan ALEMBIC_DATABASE_URL atau "
+        "SUPABASE_POOLER_URL ke backend/.env; DATABASE_URL tetap didukung "
+        "sebagai fallback. SUPABASE_URL adalah URL API, bukan URL PostgreSQL."
     )
+
+database_url = database_url.strip()
+if database_url.startswith("postgres://"):
+    database_url = "postgresql://" + database_url[len("postgres://"):]
+
+parsed = urlsplit(database_url)
+if parsed.scheme not in ("postgresql", "postgres"):
+    raise RuntimeError(
+        "URL database harus dimulai dengan postgresql:// atau postgres://."
+    )
+if parsed.hostname and "pooler.supabase.com" in parsed.hostname and parsed.port == 6543:
+    raise RuntimeError(
+        "Port 6543 adalah Supabase Transaction Pooler dan tidak direkomendasikan "
+        "untuk Alembic. Gunakan Session Pooler pada port 5432."
+    )
+
+query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+query.setdefault("sslmode", "require")
+database_url = urlunsplit((
+    parsed.scheme,
+    parsed.netloc,
+    parsed.path,
+    urlencode(query),
+    parsed.fragment,
+))
+
 config.set_main_option(
     "sqlalchemy.url",
     database_url.replace("postgresql://", "postgresql+psycopg2://").replace("%", "%%"),
@@ -80,6 +116,18 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        connection.exec_driver_sql(
+            """
+            do $alembic$
+            begin
+                if to_regclass('public.alembic_version') is not null then
+                    alter table public.alembic_version
+                      alter column version_num type varchar(255);
+                end if;
+            end
+            $alembic$;
+            """
+        )
         context.configure(
             connection=connection, target_metadata=target_metadata
         )

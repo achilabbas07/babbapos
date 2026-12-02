@@ -63,8 +63,10 @@ from (
     from public.general_ledger
     where entry_id is not null
     group by entry_id
-    having sum(coalesce(nullif(debit_amount, 0), debit, 0))
-        <> sum(coalesce(nullif(credit_amount, 0), credit, 0))
+    having abs(
+        sum(coalesce(nullif(debit_amount, 0), debit, 0))
+        - sum(coalesce(nullif(credit_amount, 0), credit, 0))
+    ) >= 0.01
 ) as g
 on conflict (entry_id) do nothing;
 
@@ -96,7 +98,7 @@ begin
         where source_type = p_source_type
           and source_id   = p_source_id;
 
-        if v_dr <> v_cr then
+        if abs(v_dr - v_cr) >= 0.01 then
             raise exception
                 'Jurnal tidak seimbang untuk sumber % / %: total debit % <> total kredit % (selisih %)',
                 p_source_type, p_source_id, v_dr, v_cr, v_dr - v_cr
@@ -126,7 +128,7 @@ begin
         from public.general_ledger
         where entry_id = p_entry_id;
 
-        if v_dr <> v_cr then
+        if abs(v_dr - v_cr) >= 0.01 then
             raise exception
                 'Jurnal tidak seimbang untuk entry_id %: total debit % <> total kredit % (selisih %)',
                 p_entry_id, v_dr, v_cr, v_dr - v_cr
@@ -227,8 +229,10 @@ create constraint trigger general_ledger_balance_guard
 -- from public.general_ledger
 -- where source_type is not null and source_id is not null
 -- group by source_type, source_id
--- having sum(coalesce(nullif(debit_amount,0), debit,0))
---     <> sum(coalesce(nullif(credit_amount,0), credit,0));
+-- having abs(
+--        sum(coalesce(nullif(debit_amount,0), debit,0))
+--        - sum(coalesce(nullif(credit_amount,0), credit,0))
+--     ) >= 0.01;
 --
 -- -- 4. Apakah masih ada entry_id tidak seimbang DI LUAR pengecualian?
 -- select g.entry_id, g.dr, g.cr
@@ -240,7 +244,7 @@ create constraint trigger general_ledger_balance_guard
 --     where entry_id is not null
 --     group by entry_id
 -- ) g
--- where g.dr <> g.cr
+-- where abs(g.dr - g.cr) >= 0.01
 --   and not exists (select 1 from public.general_ledger_balance_exempt e
 --                   where e.entry_id = g.entry_id);
 --
@@ -262,7 +266,7 @@ create constraint trigger general_ledger_balance_guard
 --         where entry_id = e.entry_id
 --         group by entry_id
 --     ) g
---     where g.dr = g.cr
+--     where abs(g.dr - g.cr) < 0.01
 -- );
 
 

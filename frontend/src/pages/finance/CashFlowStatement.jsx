@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, CalendarDays, ChevronDown, CircleDollarSign, LoaderCircle, TrendingDown, TrendingUp } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
-import { api, errMsg } from "@/lib/api";
+import { api, errMsg, witaFirstOfMonthStr, witaTodayStr } from "@/lib/api";
 import { FinanceError } from "./FinanceShared";
 
 const ACTIVITY_GROUPS = [
@@ -40,20 +40,12 @@ const formatRupiah = (value) => {
   return `${amount < 0 ? "-" : ""}${currencyFormatter.format(Math.abs(amount))}`;
 };
 
-const dateString = (date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
-
-const initialPeriod = () => {
-  const today = new Date();
-  return {
-    start: dateString(new Date(today.getFullYear(), today.getMonth(), 1)),
-    end: dateString(today),
-  };
-};
+// Periode default mengikuti kalender bisnis WITA (Asia/Makassar, UTC+8), bukan
+// waktu lokal perangkat, agar rentang tanggal tidak bergeser satu hari.
+const initialPeriod = () => ({
+  start: witaFirstOfMonthStr(),
+  end: witaTodayStr(),
+});
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 

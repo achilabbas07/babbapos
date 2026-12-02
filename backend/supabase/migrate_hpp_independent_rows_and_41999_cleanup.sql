@@ -141,7 +141,20 @@ declare
     nama_akun      varchar;
     nama_kategori  varchar;
     v_nilai        numeric;
+    v_account_id   uuid;
+    v_cash_name    text;
+    v_cash_id      uuid;
+    v_entry_id     uuid;
 begin
+    if exists (
+        select 1
+        from public.general_ledger
+        where source_type = 'cash_movement'
+          and source_id = new.id::text
+    ) then
+        return new;
+    end if;
+
     -- 1. Ambil kode akun & nama kategori dari expense_categories
     select account_code, name
       into kode_akun, nama_kategori
@@ -156,11 +169,14 @@ begin
         kode_akun := '6-60203';
     end if;
 
-    select coalesce(
-             nullif(btrim(to_jsonb(a)->>'account_name'), ''),
-             nullif(btrim(to_jsonb(a)->>'nama_akun'), '')
-           )
-      into nama_akun
+    select
+        coalesce(
+          nullif(btrim(to_jsonb(a)->>'account_name'), ''),
+          nullif(btrim(to_jsonb(a)->>'nama_akun'), ''),
+          nullif(btrim(to_jsonb(a)->>'name'), '')
+        ),
+        nullif(to_jsonb(a)->>'id', '')::uuid
+      into nama_akun, v_account_id
     from public.chart_of_accounts a
     where coalesce(
             nullif(to_jsonb(a)->>'account_code', ''),
@@ -175,26 +191,53 @@ begin
         return new;
     end if;
 
+    select
+        coalesce(
+          nullif(btrim(to_jsonb(a)->>'account_name'), ''),
+          nullif(btrim(to_jsonb(a)->>'nama_akun'), ''),
+          nullif(btrim(to_jsonb(a)->>'name'), '')
+        ),
+        nullif(to_jsonb(a)->>'id', '')::uuid
+      into v_cash_name, v_cash_id
+    from public.chart_of_accounts a
+    where coalesce(
+        nullif(to_jsonb(a)->>'account_code', ''),
+        nullif(to_jsonb(a)->>'kode_akun', ''),
+        nullif(to_jsonb(a)->>'code', ''),
+        nullif(to_jsonb(a)->>'kode', '')
+      ) = '1-10001'
+    limit 1;
+
+    if nama_akun is null or v_cash_name is null then
+        raise exception
+          'Akun general_ledger tidak ditemukan untuk kas keluar: source_type=cash_movement source_id=% account_code=%',
+          new.id, kode_akun;
+    end if;
+
+    v_entry_id := gen_random_uuid();
+
     -- 3. Tulis jurnal BERPASANGAN: debit beban, kredit kas.
     --    Kedua pasangan kolom nominal (legacy + current) diisi sekaligus agar
     --    tidak bergantung pada cara pembaca mana pun.
     insert into public.general_ledger
         (transaction_date, entry_date, reference_number, description,
-         account_code, account_name, account_type,
-         debit, credit, debit_amount, credit_amount)
+         entry_id, account_code, account_name, account_type, account_id,
+         debit, credit, debit_amount, credit_amount, source_type, source_id)
     values
         (cast(new.timestamp as date), cast(new.timestamp as date),
          'EXP-' || left(new.id::text, 8),
          'Pengeluaran Kas: ' || coalesce(nama_kategori, 'Beban Usaha')
             || ' - ' || coalesce(new.note, ''),
-         kode_akun, coalesce(nama_akun, coalesce(nama_kategori, 'Beban Usaha')), 'expense',
-         v_nilai, 0, v_nilai, 0),
+         v_entry_id,
+         kode_akun, nama_akun, 'expense', v_account_id,
+         v_nilai, 0, v_nilai, 0, 'cash_movement', new.id::text),
         (cast(new.timestamp as date), cast(new.timestamp as date),
          'EXP-' || left(new.id::text, 8),
          'Pengeluaran Kas: ' || coalesce(nama_kategori, 'Beban Usaha')
             || ' - ' || coalesce(new.note, ''),
-         '1-10001', 'Kas Tunai', 'asset',
-         0, v_nilai, 0, v_nilai);
+         v_entry_id,
+         '1-10001', v_cash_name, 'asset', v_cash_id,
+         0, v_nilai, 0, v_nilai, 'cash_movement', new.id::text);
 
     return new;
 end;
@@ -205,20 +248,41 @@ $function$;
 --    Hanya dibuat bila belum ada baris kredit kas dengan reference_number sama.
 -- ============================================================================
 insert into public.general_ledger
-    (transaction_date, entry_date, reference_number, description,
-     account_code, account_name, account_type,
-     debit, credit, debit_amount, credit_amount)
+    (entry_id, transaction_date, entry_date, reference_number, description,
+     account_code, account_name, account_type, account_id,
+     debit, credit, debit_amount, credit_amount, source_type, source_id)
 select
+    g.entry_id,
     g.transaction_date,
     coalesce(g.entry_date, g.transaction_date),
     g.reference_number,
     coalesce(g.description, 'Pengeluaran Kas'),
     '1-10001',
-    'Kas Tunai',
+    cash_account.account_name,
     'asset',
+    cash_account.id,
     0, coalesce(nullif(g.debit_amount, 0), g.debit, 0),
-    0, coalesce(nullif(g.debit_amount, 0), g.debit, 0)
+    0, coalesce(nullif(g.debit_amount, 0), g.debit, 0),
+    coalesce(g.source_type, 'cash_movement_repair'),
+    coalesce(g.source_id, g.reference_number)
 from public.general_ledger g
+join lateral (
+    select
+        nullif(to_jsonb(account)->>'id', '')::uuid as id,
+        coalesce(
+          nullif(btrim(to_jsonb(account)->>'account_name'), ''),
+          nullif(btrim(to_jsonb(account)->>'nama_akun'), ''),
+          nullif(btrim(to_jsonb(account)->>'name'), '')
+        ) as account_name
+    from public.chart_of_accounts account
+    where coalesce(
+        nullif(to_jsonb(account)->>'account_code', ''),
+        nullif(to_jsonb(account)->>'kode_akun', ''),
+        nullif(to_jsonb(account)->>'code', ''),
+        nullif(to_jsonb(account)->>'kode', '')
+    ) = '1-10001'
+    limit 1
+) cash_account on true
 where g.reference_number like 'EXP-%'
   and coalesce(nullif(g.debit_amount, 0), g.debit, 0) > 0
   and coalesce(nullif(g.credit_amount, 0), g.credit, 0) = 0
@@ -266,47 +330,15 @@ where account_code = '41999'
   and coalesce(nullif(debit_amount, 0), debit, 0) = 0;
 
 -- ============================================================================
--- 7. Alokasi otomatis ke akun pendapatan utama
---    Kedua fungsi penambal di atas (fn_final_check_and_balance_by_date dan
---    fn_auto_balance_journal) masih menyebut 41999 di dalam badannya. Trigger
---    -nya sudah dihapus, tetapi bila suatu saat diaktifkan kembali keduanya
---    akan membuat baris 41999 baru. Karena itu badannya dialihkan: selisih
---    kredit dicatat sebagai pendapatan utama 4-40000 (bukan akun penampung),
---    dan selisih debit tidak lagi menciptakan baris baru (hanya diabaikan).
+-- 7. Nonaktifkan isi fungsi penambal lama.
+--    Keduanya tidak boleh membuat jurnal susulan; kegagalan keseimbangan harus
+--    ditolak oleh general_ledger_balance_guard, bukan ditambal ke pendapatan.
 -- ============================================================================
 create or replace function public.fn_final_check_and_balance_by_date()
 returns trigger
 language plpgsql
-security definer
-set search_path = public
 as $$
-declare
-  v_total_debit  numeric;
-  v_total_credit numeric;
-  v_selisih      numeric;
 begin
-  select coalesce(sum(coalesce(nullif(debit_amount, 0), debit, 0)), 0),
-         coalesce(sum(coalesce(nullif(credit_amount, 0), credit, 0)), 0)
-  into v_total_debit, v_total_credit
-  from public.general_ledger
-  where transaction_date = new.transaction_date;
-
-  v_selisih := v_total_debit - v_total_credit;
-
-  -- Hanya selisih KREDIT yang dialokasikan otomatis ke pendapatan utama.
-  -- Selisih debit berarti ada beban tanpa lawan kas; itu cacat data dan harus
-  -- diperbaiki di sumbernya, bukan ditambal dengan baris baru.
-  if v_selisih < 0 then
-    insert into public.general_ledger (
-      transaction_date, entry_date, account_code, account_name,
-      account_type, debit, credit, debit_amount, credit_amount
-    ) values (
-      new.transaction_date, new.transaction_date,
-      '4-40000', 'Pendapatan',
-      'revenue', 0, abs(v_selisih), 0, abs(v_selisih)
-    );
-  end if;
-
   return new;
 end;
 $$;
@@ -314,33 +346,8 @@ $$;
 create or replace function public.fn_auto_balance_journal()
 returns trigger
 language plpgsql
-security definer
-set search_path = public
 as $$
-declare
-  v_total_debit  numeric;
-  v_total_credit numeric;
-  v_selisih      numeric;
 begin
-  select coalesce(sum(coalesce(nullif(debit_amount, 0), debit, 0)), 0),
-         coalesce(sum(coalesce(nullif(credit_amount, 0), credit, 0)), 0)
-  into v_total_debit, v_total_credit
-  from public.general_ledger
-  where reference_number = new.reference_number;
-
-  v_selisih := v_total_debit - v_total_credit;
-
-  if v_selisih < 0 then
-    insert into public.general_ledger (
-      transaction_date, entry_date, reference_number, account_code, account_name,
-      account_type, debit, credit, debit_amount, credit_amount
-    ) values (
-      new.transaction_date, new.transaction_date, new.reference_number,
-      '4-40000', 'Pendapatan',
-      'revenue', 0, abs(v_selisih), 0, abs(v_selisih)
-    );
-  end if;
-
   return new;
 end;
 $$;
