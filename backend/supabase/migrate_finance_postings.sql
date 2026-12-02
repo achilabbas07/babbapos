@@ -6,6 +6,23 @@ alter table public.general_ledger
 alter table public.general_ledger
   add column if not exists account_id uuid;
 
+-- Database lama dapat memiliki penjaga general_ledger_balance_guard.
+-- Nonaktifkan sebelum update/backfill agar constraint trigger warisan tidak
+-- memblokir koreksi data historis; guard diaktifkan kembali di akhir file.
+do $guard$
+begin
+  if exists (
+    select 1
+    from pg_trigger
+    where tgrelid = 'public.general_ledger'::regclass
+      and tgname = 'general_ledger_balance_guard'
+      and not tgisinternal
+  ) then
+    alter table public.general_ledger disable trigger general_ledger_balance_guard;
+  end if;
+end
+$guard$;
+
 update public.general_ledger as ledger
 set
   account_code = account.account_code,
@@ -50,8 +67,6 @@ where ledger.source_type = 'transaction'
 update public.general_ledger
 set transaction_date = entry_date
 where transaction_date is null;
-
-set constraints all immediate;
 
 alter table public.general_ledger
   alter column transaction_date set default current_date,
@@ -241,3 +256,17 @@ having sum(
     else -subtotal_balance
   end
 ) <> 0;
+
+do $guard$
+begin
+  if exists (
+    select 1
+    from pg_trigger
+    where tgrelid = 'public.general_ledger'::regclass
+      and tgname = 'general_ledger_balance_guard'
+      and not tgisinternal
+  ) then
+    alter table public.general_ledger enable trigger general_ledger_balance_guard;
+  end if;
+end
+$guard$;

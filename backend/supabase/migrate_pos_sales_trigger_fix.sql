@@ -44,6 +44,10 @@ begin;
 -- ----------------------------------------------------------------------------
 drop trigger if exists trg_record_sales_clean on public.transactions;
 drop trigger if exists trg_sales_to_ledger on public.transactions;
+-- Nama trigger dari migrasi POS yang lebih lama juga harus dihapus agar
+-- backend tetap menjadi satu-satunya penulis jurnal penjualan/pembelian.
+drop trigger if exists trigger_record_sales_ledger on public.transactions;
+drop trigger if exists trigger_record_purchase on public.purchases;
 
 -- ----------------------------------------------------------------------------
 -- 2. Versi benar dari record_sales_to_ledger_clean()

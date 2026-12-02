@@ -15,7 +15,15 @@ def test_profit_loss_aggregates_account_and_expense_sources_for_requested_date_r
             assert "account_category" in normalized_query
             assert "sum(balance) as balance" in normalized_query
             assert "group by account_code, account_name, account_category" in normalized_query
-            assert "account_id" not in normalized_query
+            # Versi lama view_profit_and_loss tidak memiliki account_code /
+            # account_category; ambil secara dinamis dan lengkapi dari CoA.
+            assert "to_jsonb(view_row)->>'account_code'" in normalized_query
+            assert "to_jsonb(view_row)->>'account_category'" in normalized_query
+            assert "to_jsonb(view_row)->>'account_id'" in normalized_query
+            assert "nullif(to_jsonb(view_row)->>'account_id', '0')" in normalized_query
+            assert "from public.chart_of_accounts as account_row" in normalized_query
+            assert "view_row.account_code" not in normalized_query
+            assert "view_row.account_category" not in normalized_query
             assert "when account_code = '5-51099' or lower(account_category) = 'operating_expense'" in normalized_query
             assert normalized_query.index("when account_code = '5-51099'") < normalized_query.index(
                 "when coalesce(account_code, '') like '5-%'"

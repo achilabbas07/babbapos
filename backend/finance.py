@@ -661,9 +661,67 @@ async def get_profit_and_loss_report(
                 else 'balance_sheet'
               end as account_type,
               sum(balance) as balance
-            from public.view_profit_and_loss
-            where transaction_date >= $1::date
-              and transaction_date < $2::date
+            from (
+              select
+                coalesce(
+                  nullif(to_jsonb(view_row)->>'account_code', ''),
+                  chart_account.account_code
+                ) as account_code,
+                coalesce(
+                  nullif(to_jsonb(view_row)->>'account_name', ''),
+                  chart_account.account_name
+                ) as account_name,
+                coalesce(
+                  nullif(to_jsonb(view_row)->>'account_category', ''),
+                  chart_account.account_category
+                ) as account_category,
+                coalesce(
+                  nullif(to_jsonb(view_row)->>'balance', '')::numeric,
+                  0
+                ) as balance
+              from public.view_profit_and_loss as view_row
+              left join lateral (
+                select
+                  coalesce(
+                    nullif(btrim(to_jsonb(account_row)->>'account_code'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'kode_akun'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'code'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'kode'), '')
+                  ) as account_code,
+                  coalesce(
+                    nullif(btrim(to_jsonb(account_row)->>'account_name'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'nama_akun'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'name'), '')
+                  ) as account_name,
+                  coalesce(
+                    nullif(btrim(to_jsonb(account_row)->>'account_category'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'kategori_akun'), ''),
+                    nullif(btrim(to_jsonb(account_row)->>'category'), '')
+                  ) as account_category
+                from public.chart_of_accounts as account_row
+                where (
+                  nullif(to_jsonb(view_row)->>'account_id', '') is not null
+                  and nullif(to_jsonb(view_row)->>'account_id', '0')
+                    = nullif(to_jsonb(account_row)->>'id', '')
+                )
+                  or lower(btrim(coalesce(
+                    to_jsonb(account_row)->>'account_name',
+                    to_jsonb(account_row)->>'nama_akun',
+                    to_jsonb(account_row)->>'name',
+                    ''
+                  ))) = lower(btrim(coalesce(
+                    to_jsonb(view_row)->>'account_name',
+                    ''
+                  )))
+                order by (
+                  nullif(to_jsonb(view_row)->>'account_id', '0')
+                  = nullif(to_jsonb(account_row)->>'id', '')
+                ) desc, account_code
+                limit 1
+              ) as chart_account on true
+              where view_row.transaction_date >= $1::date
+                and view_row.transaction_date < $2::date
+            ) as source_rows
             group by account_code, account_name, account_category
           ) as summary_rows
           where account_type not in ('operating_expense', 'balance_sheet')
@@ -2275,6 +2333,25 @@ async def get_laporan_arus_kas(
                                 funding.account_code like '3-%'
                                 or funding.account_code like '9-%'
                             )
+                    )
+                    -- Jurnal umum operasional sudah dipancarkan oleh view
+                    -- arus kas melalui branch manual_rows. Mengecualikannya
+                    -- dari kolom kas masuk mencegah penghitungan ganda.
+                    and not (
+                        coalesce(ledger.source_type, '') = ''
+                        and coalesce(ledger.reference_number, '') = ''
+                        and exists (
+                            select 1
+                            from public.general_ledger as operating
+                            where operating.entry_id is not distinct from ledger.entry_id
+                              and (
+                                  operating.account_code like '4-%'
+                                  or operating.account_code like '5-%'
+                                  or operating.account_code like '6-%'
+                                  or operating.account_code like '8-%'
+                              )
+                              and lower(coalesce(operating.account_name, '')) not similar to '%(kas|bank|cash|qris|rekening)%'
+                        )
                     )
         """,
         start_date,
