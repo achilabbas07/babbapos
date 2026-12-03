@@ -1,7 +1,9 @@
 import asyncio
 from datetime import date
 from decimal import Decimal
+from uuid import UUID
 
+import asyncpg
 import pytest
 from fastapi import HTTPException
 
@@ -43,9 +45,9 @@ def _journal_body(account_code):
 
 def test_create_finance_journal_persists_selected_account_code(monkeypatch):
     accounts = [
-        {"id": "cash-id", "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
-        {"id": "bank-id", "account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
-        {"id": "revenue-id", "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+        {"id": UUID("00000000-0000-0000-0000-000000000001"), "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"id": UUID("00000000-0000-0000-0000-000000000002"), "account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
+        {"id": UUID("00000000-0000-0000-0000-000000000003"), "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
     ]
 
     class FakeConnection:
@@ -82,19 +84,21 @@ def test_create_finance_journal_persists_selected_account_code(monkeypatch):
 
     assert connection.rows[0][3:6] == ("Kas", "asset", "1-10002")
     assert connection.rows[1][3:6] == ("Pendapatan", "revenue", "4-40000")
-    assert connection.rows[0][6] == "bank-id"
+    assert connection.rows[0][6] == UUID("00000000-0000-0000-0000-000000000002")
     assert connection.rows[0][7:9] == (Decimal("100"), Decimal("0"))
     assert connection.rows[0][10] == str(connection.rows[0][0])
     assert connection.rows[0][0] == connection.rows[1][0]
     assert "debit, credit, debit_amount, credit_amount" in connection.sql
     assert "values ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $8, $9" in connection.sql
+    assert "created_by, source_type, source_id, reference_number" in connection.sql
+    assert "NULL, $11, NULL" in connection.sql
 
 
 def test_create_finance_journal_rejects_ambiguous_legacy_account_name(monkeypatch):
     accounts = [
-        {"id": "cash-id", "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
-        {"id": "bank-id", "account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
-        {"id": "revenue-id", "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+        {"id": UUID("00000000-0000-0000-0000-000000000001"), "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"id": UUID("00000000-0000-0000-0000-000000000002"), "account_name": "Kas", "account_code": "1-10002", "account_category": "Aset"},
+        {"id": UUID("00000000-0000-0000-0000-000000000003"), "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
     ]
 
     class FakePool:
@@ -114,3 +118,74 @@ def test_create_finance_journal_rejects_ambiguous_legacy_account_name(monkeypatc
             body,
             User(id="admin", name="Admin", role="admin"),
         ))
+
+
+def test_create_finance_journal_maps_integrity_violation_to_validation_error(monkeypatch):
+    accounts = [
+        {"id": UUID("00000000-0000-0000-0000-000000000001"), "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"id": UUID("00000000-0000-0000-0000-000000000002"), "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+    ]
+
+    class DeferredGuardTransaction:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, exc_type, _exc, _traceback):
+            if exc_type is None:
+                raise asyncpg.exceptions.CheckViolationError("Unbalanced general_ledger entry")
+            return False
+
+    class FakeConnection:
+        def transaction(self):
+            return DeferredGuardTransaction()
+
+        async def executemany(self, _query, _rows):
+            return None
+
+    class FakePool:
+        async def fetch(self, _query, _names, _codes):
+            return accounts
+
+        def acquire(self):
+            return AsyncContext(FakeConnection())
+
+    async def connect():
+        return None
+
+    monkeypatch.setattr(server.db, "connect", connect)
+    monkeypatch.setattr(server.db, "pool", FakePool())
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.create_finance_journal(
+            _journal_body("1-10001"),
+            User(id="admin", name="Admin", role="admin"),
+        ))
+
+    assert error.value.status_code == 422
+    assert "integritas buku besar" in error.value.detail
+
+
+def test_create_finance_journal_rejects_non_uuid_chart_account_id(monkeypatch):
+    accounts = [
+        {"id": "not-a-uuid", "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"id": UUID("00000000-0000-0000-0000-000000000002"), "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+    ]
+
+    class FakePool:
+        async def fetch(self, _query, _names, _codes):
+            return accounts
+
+    async def connect():
+        return None
+
+    monkeypatch.setattr(server.db, "connect", connect)
+    monkeypatch.setattr(server.db, "pool", FakePool())
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.create_finance_journal(
+            _journal_body("1-10001"),
+            User(id="admin", name="Admin", role="admin"),
+        ))
+
+    assert error.value.status_code == 422
+    assert "ID Chart of Accounts" in error.value.detail

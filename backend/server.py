@@ -67,7 +67,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, List, Literal, Optional, Tuple
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
@@ -1053,6 +1053,11 @@ async def list_customers(_: User = Depends(ANY)):
 async def top_customers(_: User = Depends(ANY)):
     docs = await db.customers.find({"total_spent": {"$gt": 0}}).sort([("total_spent", -1), ("points", -1)]).to_list(10)
     return [Customer.from_mongo(d) for d in docs]
+
+
+@api.get("/customers/{cid}")
+async def get_customer(cid: str, _: User = Depends(ANY)):
+    return Customer.from_mongo(await get_or_404("customers", cid, "Pelanggan"))
 
 
 @api.post("/customers")
@@ -2307,7 +2312,15 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
             )
         if line.accountType != expected_type:
             raise HTTPException(422, f"Kelompok akun '{line.accountName}' tidak sesuai dengan chart of accounts.")
-        resolved_lines.append((line, account))
+        resolved_account = dict(account)
+        try:
+            resolved_account["id"] = UUID(str(account["id"]))
+        except (KeyError, TypeError, ValueError) as error:
+            raise HTTPException(
+                422,
+                f"Akun '{line.accountName}' memiliki ID Chart of Accounts yang tidak valid.",
+            ) from error
+        resolved_lines.append((line, resolved_account))
 
     entry_id = uuid4()
     values = [
@@ -2334,11 +2347,25 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
                     insert into public.general_ledger
                       (entry_id, transaction_date, entry_date, description, account_name, account_type,
                        account_code, account_id, debit, credit, debit_amount, credit_amount,
-                       created_by, source_id)
-                    values ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $8, $9, $10, $11)
+                       created_by, source_type, source_id, reference_number)
+                    values ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $8, $9, $10, NULL, $11, NULL)
                     """,
                     values,
                 )
+    except asyncpg.PostgresError as error:
+        logger.exception(
+            "Gagal menulis jurnal manual general_ledger "
+            "source_type=NULL source_id=%s entry_id=%s",
+            entry_id, entry_id,
+        )
+        if error.sqlstate in {"P0001", "23514"}:
+            raise HTTPException(
+                422,
+                "Jurnal ditolak oleh validasi integritas buku besar. Periksa keseimbangan dan Chart of Accounts.",
+            ) from error
+        if error.sqlstate == "23505":
+            raise HTTPException(409, "Jurnal dengan sumber yang sama sudah tersimpan.") from error
+        raise HTTPException(500, "Gagal menyimpan jurnal karena masalah pada database.") from error
     except Exception:
         logger.exception(
             "Gagal menulis jurnal manual general_ledger "
