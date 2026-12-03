@@ -189,3 +189,73 @@ def test_create_finance_journal_rejects_non_uuid_chart_account_id(monkeypatch):
 
     assert error.value.status_code == 422
     assert "ID Chart of Accounts" in error.value.detail
+
+
+def test_create_finance_journal_supports_chart_of_accounts_without_id(monkeypatch):
+    accounts = [
+        {"account_id": UUID("00000000-0000-0000-0000-000000000001"), "account_name": "Kas", "account_code": "1-10001", "account_category": "Aset"},
+        {"account_id": UUID("00000000-0000-0000-0000-000000000002"), "account_name": "Pendapatan", "account_code": "4-40000", "account_category": "Pendapatan"},
+    ]
+
+    class FakeConnection:
+        rows = []
+
+        def transaction(self):
+            return AsyncContext()
+
+        async def executemany(self, query, rows):
+            self.sql = query
+            self.rows = list(rows)
+
+    connection = FakeConnection()
+
+    class FakePool:
+        async def fetch(self, query, _names, _codes):
+            assert "to_jsonb(account)->>'id'" in query
+            assert "to_jsonb(account)->>'account_id'" in query
+            assert "select\n          id," not in query
+            return [
+                {"id": account["account_id"], **{
+                    key: value for key, value in account.items() if key != "account_id"
+                }}
+                for account in accounts
+            ]
+
+        def acquire(self):
+            return AsyncContext(connection)
+
+    async def connect():
+        return None
+
+    monkeypatch.setattr(server.db, "connect", connect)
+    monkeypatch.setattr(server.db, "pool", FakePool())
+
+    asyncio.run(server.create_finance_journal(
+        _journal_body("1-10001"),
+        User(id="admin", name="Admin", role="admin"),
+    ))
+
+    assert connection.rows[0][6] == UUID("00000000-0000-0000-0000-000000000001")
+    assert connection.rows[1][6] == UUID("00000000-0000-0000-0000-000000000002")
+    assert "NULL, $11, NULL" in connection.sql
+
+
+def test_create_finance_journal_maps_undefined_coa_column_to_422(monkeypatch):
+    class FakePool:
+        async def fetch(self, _query, _names, _codes):
+            raise asyncpg.exceptions.UndefinedColumnError('column "id" does not exist')
+
+    async def connect():
+        return None
+
+    monkeypatch.setattr(server.db, "connect", connect)
+    monkeypatch.setattr(server.db, "pool", FakePool())
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(server.create_finance_journal(
+            _journal_body("1-10001"),
+            User(id="admin", name="Admin", role="admin"),
+        ))
+
+    assert error.value.status_code == 422
+    assert "Skema Chart of Accounts" in error.value.detail

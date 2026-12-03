@@ -2269,20 +2269,51 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
     await db.connect()
     account_names = list({line.accountName.strip() for line in body.lines})
     account_codes = list({line.accountCode.strip() for line in body.lines if line.accountCode})
-    accounts = await db.pool.fetch(
-        """
-        select
-          id,
-          account_name,
-          account_code,
-          account_category
-        from public.chart_of_accounts
-        where account_name = any($1::text[])
-           or account_code = any($2::text[])
-        """,
-        account_names,
-        account_codes,
-    )
+    try:
+        accounts = await db.pool.fetch(
+            """
+            select
+              coalesce(
+                nullif(btrim(to_jsonb(account)->>'id'), ''),
+                nullif(btrim(to_jsonb(account)->>'account_id'), '')
+              ) as id,
+              coalesce(
+                nullif(btrim(to_jsonb(account)->>'account_name'), ''),
+                nullif(btrim(to_jsonb(account)->>'nama_akun'), ''),
+                nullif(btrim(to_jsonb(account)->>'name'), '')
+              ) as account_name,
+              coalesce(
+                nullif(btrim(to_jsonb(account)->>'account_code'), ''),
+                nullif(btrim(to_jsonb(account)->>'kode_akun'), ''),
+                nullif(btrim(to_jsonb(account)->>'code'), ''),
+                nullif(btrim(to_jsonb(account)->>'kode'), '')
+              ) as account_code,
+              coalesce(
+                nullif(btrim(to_jsonb(account)->>'account_category'), ''),
+                nullif(btrim(to_jsonb(account)->>'kategori_akun'), ''),
+                nullif(btrim(to_jsonb(account)->>'category'), '')
+              ) as account_category
+            from public.chart_of_accounts as account
+            where coalesce(
+                nullif(btrim(to_jsonb(account)->>'account_name'), ''),
+                nullif(btrim(to_jsonb(account)->>'nama_akun'), ''),
+                nullif(btrim(to_jsonb(account)->>'name'), '')
+              ) = any($1::text[])
+               or coalesce(
+                nullif(btrim(to_jsonb(account)->>'account_code'), ''),
+                nullif(btrim(to_jsonb(account)->>'kode_akun'), ''),
+                nullif(btrim(to_jsonb(account)->>'code'), ''),
+                nullif(btrim(to_jsonb(account)->>'kode'), '')
+              ) = any($2::text[])
+            """,
+            account_names,
+            account_codes,
+        )
+    except asyncpg.PostgresError as error:
+        logger.exception("Gagal membaca Chart of Accounts untuk jurnal manual")
+        if error.sqlstate in {"42703", "42P01", "42804", "42883"}:
+            raise HTTPException(422, "Skema Chart of Accounts tidak sesuai untuk membuat jurnal.") from error
+        raise HTTPException(500, "Gagal memuat Chart of Accounts untuk membuat jurnal.") from error
     accounts_by_code = {}
     accounts_by_name = {}
     for row in accounts:
@@ -2313,13 +2344,17 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
         if line.accountType != expected_type:
             raise HTTPException(422, f"Kelompok akun '{line.accountName}' tidak sesuai dengan chart of accounts.")
         resolved_account = dict(account)
-        try:
-            resolved_account["id"] = UUID(str(account["id"]))
-        except (KeyError, TypeError, ValueError) as error:
-            raise HTTPException(
-                422,
-                f"Akun '{line.accountName}' memiliki ID Chart of Accounts yang tidak valid.",
-            ) from error
+        raw_account_id = account.get("id")
+        if raw_account_id is not None:
+            try:
+                resolved_account["id"] = UUID(str(raw_account_id))
+            except (TypeError, ValueError) as error:
+                raise HTTPException(
+                    422,
+                    f"Akun '{line.accountName}' memiliki ID Chart of Accounts yang tidak valid.",
+                ) from error
+        else:
+            resolved_account["id"] = None
         resolved_lines.append((line, resolved_account))
 
     entry_id = uuid4()
@@ -2358,10 +2393,10 @@ async def create_finance_journal(body: JournalIn, user: User = Depends(ADMIN)):
             "source_type=NULL source_id=%s entry_id=%s",
             entry_id, entry_id,
         )
-        if error.sqlstate in {"P0001", "23514"}:
+        if error.sqlstate in {"P0001", "23514", "42703", "42P01", "42804", "42883"}:
             raise HTTPException(
                 422,
-                "Jurnal ditolak oleh validasi integritas buku besar. Periksa keseimbangan dan Chart of Accounts.",
+                "Jurnal ditolak oleh validasi integritas buku besar atau skema database. Periksa keseimbangan dan Chart of Accounts.",
             ) from error
         if error.sqlstate == "23505":
             raise HTTPException(409, "Jurnal dengan sumber yang sama sudah tersimpan.") from error
