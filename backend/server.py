@@ -69,7 +69,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, List, Literal, Optional, Tuple
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.middleware.cors import CORSMiddleware
@@ -1369,8 +1369,20 @@ async def void_open_bill(bid: str, body: VoidIn, request: Request, user: User = 
     return {"ok": True, "authorizedBy": approver}
 
 
+async def record_table_activity(event_type: str, user: User, bill_id: str, from_table_id: str,
+                                to_table_id: str, source_bill_id: Optional[str] = None):
+    try:
+        await db.table_activity_logs.insert_one({
+            "_id": str(uuid4()), "type": event_type, "timestamp": now_iso(),
+            "userId": user.id, "userName": user.name, "billId": bill_id,
+            "sourceBillId": source_bill_id, "fromTableId": from_table_id, "toTableId": to_table_id,
+        })
+    except Exception:
+        logger.exception("Failed to record %s table activity", event_type)
+
+
 @api.post("/open-bills/{bid}/merge")
-async def merge_open_bills(bid: str, body: MergeIn, _: User = Depends(ANY)):
+async def merge_open_bills(bid: str, body: MergeIn, background_tasks: BackgroundTasks, user: User = Depends(ANY)):
     if body.sourceBillId == bid:
         raise HTTPException(400, "Tidak bisa menggabungkan bill dengan dirinya sendiri")
     target = OpenBill.from_mongo(await get_or_404("open_bills", bid, "Open bill"))
@@ -1389,15 +1401,19 @@ async def merge_open_bills(bid: str, body: MergeIn, _: User = Depends(ANY)):
         owners[k] = owner
     await db.open_bills.delete_one({"_id": source.id})
     await free_table(source.tableId)
-    return await save_bill_items(target, [
+    merged = await save_bill_items(target, [
         OrderItemIn(productId=k[0], variantId=k[1], qty=v, notes=notes[k],
                     waiterId=owners[k][0], waiterName=owners[k][1])
         for k, v in qty.items()
     ])
+    background_tasks.add_task(
+        record_table_activity, "MERGE_BILL", user, target.id, source.tableId, target.tableId, source.id,
+    )
+    return merged
 
 
 @api.post("/open-bills/{bid}/move")
-async def move_open_bill(bid: str, body: MoveIn, _: User = Depends(ANY)):
+async def move_open_bill(bid: str, body: MoveIn, background_tasks: BackgroundTasks, user: User = Depends(ANY)):
     bill = OpenBill.from_mongo(await get_or_404("open_bills", bid, "Open bill"))
     if body.tableId == bill.tableId:
         raise HTTPException(400, "Meja tujuan sama dengan meja saat ini")
@@ -1405,7 +1421,39 @@ async def move_open_bill(bid: str, body: MoveIn, _: User = Depends(ANY)):
     await occupy_table(body.tableId, moved)
     await db.open_bills.update_one({"_id": bid}, {"$set": {"tableId": body.tableId, "type": "Dine In"}})
     await free_table(bill.tableId)
+    background_tasks.add_task(
+        record_table_activity, "MOVE_TABLE", user, bill.id, bill.tableId, body.tableId,
+    )
     return moved
+
+
+@api.get("/table-activity-logs")
+async def list_table_activity_logs(tableId: str, _: User = Depends(ANY)):
+    docs = await db.table_activity_logs.find({
+        "$or": [{"fromTableId": tableId}, {"toTableId": tableId}],
+    }).sort("timestamp", -1).to_list(100)
+    table_ids = list({
+        table_id
+        for doc in docs
+        for table_id in (doc.get("fromTableId"), doc.get("toTableId"))
+        if table_id
+    })
+    table_names = {}
+    if table_ids:
+        for table in await db.tables.find({"_id": {"$in": table_ids}}).to_list(None):
+            table_names[table["_id"]] = table.get("name") or table["_id"]
+    return [{
+        "id": doc["_id"],
+        "type": doc["type"],
+        "timestamp": doc["timestamp"],
+        "userName": doc.get("userName") or "",
+        "billId": doc.get("billId") or "",
+        "sourceBillId": doc.get("sourceBillId"),
+        "fromTableId": doc.get("fromTableId"),
+        "fromTableName": table_names.get(doc.get("fromTableId"), doc.get("fromTableId") or ""),
+        "toTableId": doc.get("toTableId"),
+        "toTableName": table_names.get(doc.get("toTableId"), doc.get("toTableId") or ""),
+    } for doc in docs]
 
 
 # ---------- Transactions ----------
@@ -2719,7 +2767,7 @@ async def report_summary(start: str, end: str, tz_offset: int = -480, _: User = 
 
 
 # ---------- Schema ----------
-COLLECTIONS = ["products", "tables", "transactions", "customers", "inventory", "recipes", "purchases", "expenses", "users", "open_bills", "void_logs", "shifts", "cash_movements", "sales_targets", "waiter_shifts", "order_logs"]
+COLLECTIONS = ["products", "tables", "transactions", "customers", "inventory", "recipes", "purchases", "expenses", "users", "open_bills", "void_logs", "table_activity_logs", "shifts", "cash_movements", "sales_targets", "waiter_shifts", "order_logs"]
 
 
 @api.get("/schema")

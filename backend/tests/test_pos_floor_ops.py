@@ -213,6 +213,15 @@ class TestFloorOps:
         assert kasir.get(f"{API}/open-bills/{s['id']}").status_code == 404
         assert table(kasir, data["tables"][3])["status"] == "available"
         assert table(kasir, data["tables"][2])["orderData"]["total"] == 50000
+        logs = kasir.get(f"{API}/table-activity-logs", params={"tableId": data["tables"][2]}).json()
+        assert any(
+            log["type"] == "MERGE_BILL"
+            and log["billId"] == a["id"]
+            and log["sourceBillId"] == s["id"]
+            and log["fromTableId"] == data["tables"][3]
+            and log["toTableId"] == data["tables"][2]
+            for log in logs
+        )
         # move to fixture rejected, to new table ok
         assert kasir.post(f"{API}/open-bills/{a['id']}/move", json={"tableId": data["fixture"]}).status_code == 400
         r = kasir.post(f"{API}/open-bills/{a['id']}/move", json={"tableId": data["tables"][4]})
@@ -220,6 +229,14 @@ class TestFloorOps:
         assert table(kasir, data["tables"][2])["status"] == "available"
         t = table(kasir, data["tables"][4])
         assert t["status"] == "occupied" and t["orderData"]["openBillId"] == a["id"]
+        logs = kasir.get(f"{API}/table-activity-logs", params={"tableId": data["tables"][4]}).json()
+        assert any(
+            log["type"] == "MOVE_TABLE"
+            and log["billId"] == a["id"]
+            and log["fromTableId"] == data["tables"][2]
+            and log["toTableId"] == data["tables"][4]
+            for log in logs
+        )
         data["moved_bill"] = a["id"]
 
     def test_move_to_occupied_409(self, kasir, data):

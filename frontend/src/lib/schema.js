@@ -59,6 +59,10 @@ export const SCHEMA = [
     ["id", "string", "PK"], ["billId", "string"], ["tableId", "string", "FK", "tables"], ["total", "number"], ["items_json", "array"],
     ["reason", "string"], ["requestedBy", "string"], ["authorizedBy", "string"], ["timestamp", "string"],
   ] },
+  { key: "table_activity_logs", name: "TableActivityLogs (tambahan)", desc: "Audit pindah meja dan gabung bill", fields: [
+    ["id", "string", "PK"], ["type", "MOVE_TABLE|MERGE_BILL"], ["timestamp", "string"], ["userId", "string"], ["userName", "string"],
+    ["billId", "string"], ["sourceBillId", "string|null"], ["fromTableId", "string"], ["toTableId", "string"],
+  ] },
 ];
 
 export const RELATIONS = [
@@ -78,6 +82,7 @@ export const RELATIONS = [
   ["purchases.userId", "users.id", "N : 1", "Admin yang mencatat"],
   ["expenses.userId", "users.id", "N : 1", "Admin yang mencatat"],
   ["void_logs.tableId", "tables.id", "N : 1", "Riwayat void per meja"],
+  ["table_activity_logs.fromTableId / toTableId", "tables.id", "N : M", "Riwayat pindah meja dan gabung bill"],
   ["transactions.shiftId", "shifts.id", "N : 1", "Penjualan tunai dihitung ke kas laci shift"],
   ["shifts.userId", "users.id", "N : 1", "Kasir pemilik shift (1 shift terbuka per kasir)"],
   ["cash_movements.shiftId", "shifts.id", "N : 1", "Kas masuk/keluar menambah/mengurangi uang seharusnya"],
