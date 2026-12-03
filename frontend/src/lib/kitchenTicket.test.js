@@ -91,6 +91,22 @@ describe("kitchen ticket auto-print payload", () => {
     };
     expect(buildKitchenPrintData(allPrinted, { isAddOn: true })).toBeNull();
   });
+
+  it("only prints unprinted add-on items when an existing bill is paid at checkout", () => {
+    const paidTransaction = {
+      id: "TRX-20261110-0002",
+      type: "Dine In",
+      items_json: [
+        { id: "old-1", productName: "Kopi Susu", qty: 1, is_printed: true },
+        { id: "new-1", productName: "Nasi Goreng", qty: 2, is_printed: false },
+      ],
+    };
+
+    const ticket = buildKitchenPrintData(paidTransaction, { isAddOn: true, tableName: "A-02" });
+
+    expect(ticket.isAddOn).toBe(true);
+    expect(ticket.items.map((item) => item.id)).toEqual(["new-1"]);
+  });
 });
 
 describe("increaseCartLineQty", () => {
@@ -170,6 +186,13 @@ describe("kitchen print source guards", () => {
     expect(pos).toMatch(/autoPrintKitchenTicket\(data,\s*\{/);
     // Qty yang ditambah pada baris tercetak menjadi baris selisih baru.
     expect(pos).toMatch(/increaseCartLineQty\(c,\s*id,\s*createItemId\(\)\)/);
+  });
+
+  it("auto-prints unprinted items on checkout whether or not an open bill exists", () => {
+    const pos = readSource("pages", "POS.jsx");
+
+    expect(pos).toMatch(/await autoPrintKitchenTicket\(data,\s*\{[\s\S]*?persistPrintStatus:\s*false/);
+    expect(pos).not.toMatch(/if\s*\(!order\.billId\)\s*\{\s*await autoPrintKitchenTicket/);
   });
 
   it("keeps manual reprint as DUPLIKAT without touching the transaction record", () => {

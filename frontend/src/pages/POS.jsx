@@ -299,7 +299,7 @@ export default function POS() {
   // Kirim item baru ke printer dapur secara otomatis. Dipakai baik saat menyimpan
   // open bill maupun saat pembayaran langsung (tanpa open bill), sehingga dapur
   // tidak pernah terlewat hanya karena pelanggan membayar lunas di awal.
-  const autoPrintKitchenTicket = async (source, { tableName } = {}) => {
+  const autoPrintKitchenTicket = async (source, { tableName, persistPrintStatus = true } = {}) => {
     const isAddOn = (source?.items_json || []).some((item) => item.is_printed);
     const ticket = buildKitchenPrintData(source, { isAddOn, tableName, time: fmtDate(source?.timestamp || source?.date) });
     if (!ticket) return;
@@ -309,6 +309,10 @@ export default function POS() {
         throw new Error("ID item belum tersedia untuk menandai status cetak.");
       }
       await printBluetoothReceipt("kitchen", ticket, { printerType: printerTypeForDocType("kitchen") });
+      if (!persistPrintStatus) {
+        toast.success("Pesanan dapur tercetak otomatis.");
+        return;
+      }
       if (!supabase) {
         throw new Error("Supabase belum dikonfigurasi untuk menyimpan status cetak dapur.");
       }
@@ -452,11 +456,13 @@ export default function POS() {
     setPayOpen(false);
     setReceipt(data);
     toast.success(`Transaksi ${data.id} berhasil`);
-    // Pembayaran langsung (Walk In/Ojol, atau Dine In tanpa open bill) tetap
-    // mengirim pesanan ke dapur karena tidak melewati tombol Open Bill.
-    if (!order.billId) {
-      await autoPrintKitchenTicket(data, { tableName: tables.find((table) => table.id === data.tableId)?.name || data.tableName });
-    }
+    // Checkout dari POS (termasuk pelunasan Open Bill) mengirim item yang belum
+    // tercetak ke dapur. Pada pembayaran, bill sudah ditutup sehingga tidak
+    // perlu lagi menyimpan flag cetak ke Open Bill.
+    await autoPrintKitchenTicket(data, {
+      tableName: tables.find((table) => table.id === data.tableId)?.name || data.tableName,
+      persistPrintStatus: false,
+    });
     notifyOpenBillsChanged();
     reset();
     loadRefs();
