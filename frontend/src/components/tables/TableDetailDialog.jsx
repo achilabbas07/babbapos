@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { PlusCircle, CreditCard, Split, Merge, MoveRight, Printer, ChefHat, Ban, Eraser, CalendarClock, Clock, CloudOff, QrCode, History } from "lucide-react";
+import { PlusCircle, CreditCard, Split, Merge, MoveRight, Printer, ChefHat, Ban, Eraser, CalendarClock, Clock, CloudOff, QrCode } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/context/AuthContext";
 import { api, errMsg, errorCode, fmtDate, fmtTime, itemKey, itemName, rp } from "@/lib/api";
@@ -16,7 +16,6 @@ import { PrintTicketDialog } from "@/components/tables/PrintTicketDialog";
 import { groupOrderItemsForDisplay } from "@/lib/openBillDisplay";
 import { notifyOpenBillsChanged } from "@/lib/openBillCount";
 import { TableQrDialog } from "@/components/chat/TableQrDialog";
-import { TableActivityHistoryDialog } from "@/components/tables/TableActivityHistoryDialog";
 
 const Action = ({ icon: Icon, label, onClick, testid, tone = "", lock }) => (
   <button
@@ -204,14 +203,9 @@ export const TableDetailDialog = ({ table, tables, offlineBill = null, onClose, 
               <Action testid="action-table-qr" icon={QrCode} label="QR Chat Meja" onClick={() => setQrOpen(true)} />
             </div>
           )}
-
-          <div className="grid grid-cols-2 gap-2">
-            <Action testid="action-table-history" icon={History} label="Riwayat Aktivitas" onClick={() => setMode("history")} />
-          </div>
         </DialogContent>
       </Dialog>
 
-      <TableActivityHistoryDialog table={table} open={mode === "history"} onClose={() => setMode(null)} />
       <SplitBillDialog bill={bill} open={mode === "split"} onClose={() => setMode(null)} onConfirm={(items) => setPay({ items, partial: true })} />
       <PayDialog open={!!pay} onOpenChange={(o) => !o && setPay(null)} total={(pay?.items || []).reduce((sum, i) => sum + i.price * i.qty, 0)} onPay={doPay} busy={busy} customerId={bill?.customerId || null} />
       <PickTableDialog open={mode === "merge"} onClose={() => setMode(null)} testid="merge-table" title={`Gabungkan meja lain ke ${table?.name}`}

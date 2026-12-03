@@ -8,6 +8,7 @@ import { printBluetoothReceipt, printerTypeForDocType } from "@/lib/bluetoothThe
 import { useProfile } from "@/context/ProfileContext";
 import { BrandLogo } from "@/components/BrandLogo";
 import { buildPaidReceiptLines, incrementPrintCount, printCountKey, readPrintCount, wrapPrintText } from "@/lib/thermalPrint";
+import { ReceiptActivityHistory } from "@/components/ReceiptActivityHistory";
 
 export const PrintHeader = ({ profile: override, testid }) => {
   const ctx = useProfile().profile;
@@ -58,7 +59,9 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
   const autoPrintedRef = useRef(null);
   // Saldo poin terbaru pelanggan (best-effort) untuk ditampilkan di struk. Bila
   // gagal diambil, bagian ini dilewati tanpa mengganggu alur pembayaran.
-  const [customerPoints, setCustomerPoints] = useState(null);
+  const [customerBalance, setCustomerBalance] = useState({ customerId: null, points: null });
+  const [customerPointsError, setCustomerPointsError] = useState(null);
+  const pointsLookupRef = useRef({ customerId: null, promise: null, status: "idle" });
   const printKey = printCountKey("receipt", trx?.id);
   const printCount = readPrintCount(printKey);
   const dateText = trx ? fmtDate(trx.orderTime || trx.createdAt || trx.date) : "";
@@ -66,19 +69,51 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
   useEffect(() => {
     const customerId = trx?.customerId;
     if (!customerId) {
-      setCustomerPoints(null);
+      setCustomerBalance({ customerId: null, points: null });
+      setCustomerPointsError(null);
+      pointsLookupRef.current = { customerId: null, promise: null, status: "idle" };
       return undefined;
     }
     let cancelled = false;
-    api.get(`/customers/${customerId}`)
-      .then(({ data }) => {
-        if (!cancelled) setCustomerPoints(Number(data?.points) || 0);
-      })
-      .catch(() => {
-        if (!cancelled) setCustomerPoints(null);
-      });
+    const receiptPoints = trx.customerPoints == null ? null : Number(trx.customerPoints);
+    setCustomerBalance({
+      customerId,
+      points: Number.isFinite(receiptPoints) ? receiptPoints : null,
+    });
+    setCustomerPointsError(null);
+    const lookup = { customerId, promise: null, status: "pending" };
+    lookup.promise = api.get(`/customers/${customerId}`).then(({ data }) => {
+      const points = data?.points == null ? null : Number(data.points);
+      const latestPoints = Number.isFinite(points) ? points : null;
+      lookup.status = "resolved";
+      if (!cancelled) {
+        setCustomerBalance({ customerId, points: latestPoints });
+        setCustomerPointsError(null);
+      }
+      return latestPoints;
+    }).catch((error) => {
+      lookup.status = "rejected";
+      if (!cancelled) setCustomerPointsError({ customerId, error });
+      return null;
+    });
+    pointsLookupRef.current = lookup;
     return () => { cancelled = true; };
-  }, [trx?.customerId]);
+  }, [trx?.customerId, trx?.customerPoints]);
+
+  const customerPoints = trx?.customerId && customerBalance.customerId === trx.customerId
+    ? customerBalance.points
+    : (trx?.customerPoints == null || !Number.isFinite(Number(trx.customerPoints)) ? null : Number(trx.customerPoints));
+
+  const resolveCustomerPoints = async () => {
+    if (!trx?.customerId) return null;
+    const lookup = pointsLookupRef.current;
+    if (lookup.customerId !== trx.customerId || !lookup.promise) return customerPoints;
+    const points = await lookup.promise;
+    if (lookup.status === "rejected") {
+      toast.error("Saldo poin pelanggan gagal dimuat; struk tetap dicetak tanpa saldo terbaru.");
+    }
+    return points ?? customerPoints;
+  };
 
   const lines = trx ? buildPaidReceiptLines({
     trx,
@@ -93,6 +128,7 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
   const handlePrint = async () => {
     setPrinting(true);
     try {
+      const pointsForPrint = await resolveCustomerPoints();
       await printBluetoothReceipt(
         "payment",
         {
@@ -122,7 +158,7 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
           pointsRedeemed: trx.pointsRedeemed,
           pointsDiscount: trx.pointsDiscount,
           customerId: trx.customerId,
-          customerPoints,
+          customerPoints: pointsForPrint,
           platform: trx.platform,
           profile: {
             nama_usaha: profile.app_name,
@@ -158,19 +194,27 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
       <DialogContent data-testid="receipt-dialog" className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
         <DialogHeader><DialogTitle>Struk Pembayaran</DialogTitle></DialogHeader>
         {trx && (
-          <div className="print-area thermal-print-area space-y-3 text-sm">
-            <ThermalBusinessHeader testid="receipt-header" />
-            <pre data-testid="receipt-template" className="thermal-lines">{lines.join("\n")}</pre>
-            <button
-              data-testid="receipt-print-button"
-              type="button"
-              onClick={handlePrint}
-              disabled={printing}
-              className="no-print flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border font-medium hover:border-primary"
-            >
-              <Printer className="h-4 w-4" /> {printing ? "Mencetak..." : "Cetak Struk"}
-            </button>
-          </div>
+          <>
+            <div className="print-area thermal-print-area space-y-3 text-sm">
+              <ThermalBusinessHeader testid="receipt-header" />
+              <pre data-testid="receipt-template" className="thermal-lines">{lines.join("\n")}</pre>
+              <button
+                data-testid="receipt-print-button"
+                type="button"
+                onClick={handlePrint}
+                disabled={printing}
+                className="no-print flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border font-medium hover:border-primary"
+              >
+                <Printer className="h-4 w-4" /> {printing ? "Mencetak..." : "Cetak Struk"}
+              </button>
+            </div>
+            <ReceiptActivityHistory trx={trx} />
+            {customerPointsError?.customerId === trx.customerId && (
+              <p data-testid="receipt-points-error" className="no-print text-xs text-amber-700">
+                Saldo poin terbaru tidak tersedia. Struk tetap dapat dicetak menggunakan saldo yang tersedia.
+              </p>
+            )}
+          </>
         )}
       </DialogContent>
     </Dialog>
