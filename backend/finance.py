@@ -738,17 +738,42 @@ async def get_profit_and_loss_report(
 
           union all
 
-          -- Transaksi yang belum memiliki jurnal pendapatan tetap masuk satu
-          -- kali; rincian split payment dijumlahkan per transaksi.
+          -- Transaksi yang belum memiliki kredit pendapatan di buku besar
+          -- tetap masuk satu kali. Rincian split payment hanya dipakai jika
+          -- kaki pembayaran validnya tepat sama dengan total transaksi.
           select
             '4-40000' as account_code,
             'Pendapatan' as account_name,
             'Pendapatan' as account_category,
             'revenue' as account_type,
-            sum(coalesce(nullif(payment_totals.amount, 0), trx.total, 0)) as balance
+            sum(
+              case
+                when payment_totals.amount = trx.total::numeric then payment_totals.amount
+                else trx.total::numeric
+              end
+            ) as balance
           from public.transactions as trx
           left join lateral (
-            select sum(coalesce(nullif(payment.value->>'amount', '')::numeric, 0)) as amount
+            select sum(
+              case
+                when lower(btrim(coalesce(
+                  nullif(btrim(payment.value->>'method'), ''),
+                  nullif(btrim(payment.value->>'payment_method'), ''),
+                  nullif(btrim(payment.value->>'metode'), ''),
+                  ''
+                ))) in ('cash', 'tunai', 'qris', 'card', 'credit', 'credit card', 'debit')
+                  and coalesce(
+                    nullif(payment.value->>'amount', ''),
+                    nullif(payment.value->>'nominal', ''),
+                    ''
+                  ) ~ '^[0-9]+([.][0-9]+)?$'
+                  then coalesce(
+                    nullif(payment.value->>'amount', ''),
+                    nullif(payment.value->>'nominal', '')
+                  )::numeric
+                else 0::numeric
+              end
+            ) as amount
             from jsonb_array_elements(
               case
                 when jsonb_typeof(to_jsonb(trx)->'payments') = 'array'
@@ -767,18 +792,19 @@ async def get_profit_and_loss_report(
               where (
                 (
                   sales_ledger.source_type = 'transaction'
-                  and sales_ledger.source_id = trx.id
+                  and sales_ledger.source_id = trx.id::text
                 )
                 or sales_ledger.reference_number = trx.id::text
                 or sales_ledger.reference_number = 'POS-' || left(trx.id::text, 8)
               )
+                and coalesce(
+                  nullif(sales_ledger.credit_amount, 0),
+                  sales_ledger.credit,
+                  0
+                ) > 0
                 and (
-                  sales_ledger.account_code = '4-40000'
-                  or sales_ledger.account_type = 'revenue'
-                  or (
-                    coalesce(sales_ledger.account_code, '') like '4-%'
-                    and coalesce(nullif(sales_ledger.credit_amount, 0), sales_ledger.credit, 0) > 0
-                  )
+                  sales_ledger.account_type = 'revenue'
+                  or coalesce(sales_ledger.account_code, '') like '4-%'
                 )
             )
 

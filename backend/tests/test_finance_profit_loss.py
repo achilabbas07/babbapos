@@ -33,9 +33,21 @@ def test_profit_loss_aggregates_account_and_expense_sources_for_requested_date_r
             assert "from public.transactions as trx" in normalized_query
             assert "jsonb_array_elements(" in normalized_query
             assert "to_jsonb(trx)->'payments'" in normalized_query
-            assert "sum(coalesce(nullif(payment.value->>'amount', '')::numeric, 0)) as amount" in normalized_query
+            assert "payment.value->>'payment_method'" in normalized_query
+            assert "payment.value->>'metode'" in normalized_query
+            assert "'cash', 'tunai', 'qris', 'card', 'credit', 'credit card', 'debit'" in normalized_query
+            assert (
+                "coalesce(nullif(payment.value->>'amount', ''), "
+                "nullif(payment.value->>'nominal', ''), '') "
+                "~ '^[0-9]+([.][0-9]+)?$'"
+            ) in normalized_query
+            assert "when payment_totals.amount = trx.total::numeric then payment_totals.amount" in normalized_query
+            assert "else trx.total::numeric" in normalized_query
             assert "sales_ledger.source_type = 'transaction'" in normalized_query
+            assert "sales_ledger.source_id = trx.id::text" in normalized_query
             assert "sales_ledger.reference_number = 'pos-' || left(trx.id::text, 8)" in normalized_query
+            assert "nullif(sales_ledger.credit_amount, 0)" in normalized_query
+            assert "sales_ledger.account_type = 'revenue'" in normalized_query
             assert "coalesce(trx.status, 'paid') <> 'void'" in normalized_query
             assert "(trx.date at time zone 'asia/makassar')::date >= $1::date" in normalized_query
             assert "(trx.date at time zone 'asia/makassar')::date < $2::date" in normalized_query
