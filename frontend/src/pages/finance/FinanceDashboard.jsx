@@ -1,15 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { BookOpen, Download } from "lucide-react";
 import { PageHeader, StatCard } from "@/components/PageHeader";
 import { api, errMsg, rp, todayStr } from "@/lib/api";
 import { FinanceError, FinanceTable, LoadingPanel, Money } from "./FinanceShared";
-import { isCashBankAccount } from "@/lib/accountClassification";
-
-const ASSET_COLORS = ["#2563eb", "#10b981", "#f59e0b"];
-
-const isInventoryAccount = (name) => /(persediaan|inventory)/i.test(name || "");
 
 const numberValue = (value) => {
   const amount = Number(value);
@@ -64,23 +58,6 @@ export default function FinanceDashboard() {
       .filter((account) => account.account_type === "liability" || account.account_type === "equity")
       .sort((left, right) => String(left.account_code || "").localeCompare(String(right.account_code || "")));
   }, [positionSummary]);
-
-  const assetComposition = useMemo(() => {
-    if (assetAccounts.length === 0) return [];
-    const cashBank = assetAccounts
-      .filter((account) => isCashBankAccount(account))
-      .reduce((total, account) => total + numberValue(account.balance), 0);
-    const inventory = assetAccounts
-      .filter((account) => isInventoryAccount(account.account_name))
-      .reduce((total, account) => total + numberValue(account.balance), 0);
-    const totalAssets = assetAccounts.reduce((total, account) => total + numberValue(account.balance), 0);
-    return [
-      { name: "Kas & Bank", balance: cashBank },
-      { name: "Persediaan", balance: inventory },
-      { name: "Aset Lainnya", balance: totalAssets - cashBank - inventory },
-    ].filter((entry) => entry.balance !== 0)
-      .map((entry) => ({ ...entry, value: Math.abs(entry.balance) }));
-  }, [assetAccounts]);
 
   const loadDashboard = useCallback(async () => {
     setError("");
@@ -202,47 +179,7 @@ export default function FinanceDashboard() {
               </div>
             </section>
           )}
-          <div className="grid gap-4 xl:grid-cols-2">
-            <section className="rounded-2xl border border-border bg-white p-5 shadow-sm">
-              <h2 className="mb-4 text-base font-semibold">Komposisi Aset</h2>
-              {assetComposition.length === 0 ? (
-                <p className="rounded-xl border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">Belum ada saldo aset tercatat hingga tanggal ini.</p>
-              ) : (
-                <div className="grid items-center gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-                  <div className="h-56 min-w-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={assetComposition}
-                          dataKey="value"
-                          nameKey="name"
-                          innerRadius={55}
-                          outerRadius={85}
-                          paddingAngle={3}
-                        >
-                          {assetComposition.map((entry, index) => (
-                            <Cell key={entry.name} fill={ASSET_COLORS[index % ASSET_COLORS.length]} />
-                          ))}
-                        </Pie>
-                        <Tooltip formatter={(_, __, item) => rp(item.payload.balance)} />
-                      </PieChart>
-                    </ResponsiveContainer>
-                  </div>
-                  <ul className="space-y-3 text-sm">
-                    {assetComposition.map((entry, index) => (
-                      <li key={entry.name} className="flex items-start gap-2">
-                        <span className="mt-1 h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: ASSET_COLORS[index % ASSET_COLORS.length] }} />
-                        <span>
-                          <span className="block text-muted-foreground">{entry.name}</span>
-                          <span className="font-medium">{rp(entry.balance)}</span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </section>
-
+          <div className="grid items-start gap-4 xl:grid-cols-2">
             <section className="rounded-2xl border border-border bg-white p-5 shadow-sm">
               <h2 className="mb-4 text-base font-semibold">Rincian Aset</h2>
               <FinanceTable
