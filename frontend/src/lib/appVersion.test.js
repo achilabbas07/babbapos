@@ -86,12 +86,12 @@ describe("appVersion — label versi UI", () => {
 });
 
 describe("appVersion — tanggal pembaruan", () => {
-  it("APP_UPDATE_DATE bertanggal 1 Desember 2026", () => {
-    expect(APP_UPDATE_DATE).toBe("2026-12-01");
+  it("APP_UPDATE_DATE bertanggal 4 Desember 2026", () => {
+    expect(APP_UPDATE_DATE).toBe("2026-12-04");
   });
 
   it("memformat ISO menjadi label Indonesia", () => {
-    expect(formatAppUpdateDate("2026-12-01")).toBe("1 Des 2026");
+    expect(formatAppUpdateDate("2026-12-04")).toBe("4 Des 2026");
     expect(APP_UPDATE_LABEL).toBe(formatAppUpdateDate(APP_UPDATE_DATE));
   });
 

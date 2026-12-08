@@ -12,14 +12,14 @@
 // (mis. saat jest / dev tanpa definisi global). Nilainya WAJIB disamakan dengan
 // versi aktif; `appVersion.test.js` menjaganya agar tidak pernah basi.
 
-export const APP_VERSION_FALLBACK = "1.2.1";
-export const APP_BUILD_FALLBACK = "14";
+export const APP_VERSION_FALLBACK = "1.2.2";
+export const APP_BUILD_FALLBACK = "15";
 
 // Tanggal pembaruan rilis yang tampil di UI (halaman Profil Usaha).
 // Nilai ISO `YYYY-MM-DD` menjadi SATU sumber kebenaran; label tampilan
 // ("1 Des 2026") dihasilkan oleh `formatAppUpdateDate` agar tidak ada
 // penulisan tanggal manual yang bisa basi.
-export const APP_UPDATE_DATE = "2026-12-01";
+export const APP_UPDATE_DATE = "2026-12-04";
 
 function clean(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -30,7 +30,7 @@ const MONTHS_SHORT_ID = [
   "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
 ];
 
-// Mengubah `2026-12-01` -> `1 Des 2026`. Bila format tidak valid, nilai asli
+// Mengubah `2026-12-04` -> `4 Des 2026`. Bila format tidak valid, nilai asli
 // dikembalikan apa adanya supaya UI tidak pernah menampilkan teks kosong.
 export function formatAppUpdateDate(iso = APP_UPDATE_DATE) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean(iso) || "");
@@ -63,5 +63,5 @@ export function formatAppVersionLabel(version = APP_VERSION, build = APP_BUILD) 
 
 export const APP_VERSION_LABEL = formatAppVersionLabel();
 
-// Label tanggal pembaruan siap tampil, mis. "1 Des 2026".
+// Label tanggal pembaruan siap tampil, mis. "4 Des 2026".
 export const APP_UPDATE_LABEL = formatAppUpdateDate();

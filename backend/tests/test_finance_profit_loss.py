@@ -30,6 +30,15 @@ def test_profit_loss_aggregates_account_and_expense_sources_for_requested_date_r
             )
             assert "where account_type not in ('operating_expense', 'balance_sheet')" in normalized_query
             assert "from public.expenses as expense" in normalized_query
+            assert "from public.transactions as trx" in normalized_query
+            assert "jsonb_array_elements(" in normalized_query
+            assert "to_jsonb(trx)->'payments'" in normalized_query
+            assert "sum(coalesce(nullif(payment.value->>'amount', '')::numeric, 0)) as amount" in normalized_query
+            assert "sales_ledger.source_type = 'transaction'" in normalized_query
+            assert "sales_ledger.reference_number = 'pos-' || left(trx.id::text, 8)" in normalized_query
+            assert "coalesce(trx.status, 'paid') <> 'void'" in normalized_query
+            assert "(trx.date at time zone 'asia/makassar')::date >= $1::date" in normalized_query
+            assert "(trx.date at time zone 'asia/makassar')::date < $2::date" in normalized_query
             assert "from public.cash_movements as movement" not in normalized_query
             assert "from public.cash_movements" not in normalized_query
             assert "movement.type = 'out'" not in normalized_query

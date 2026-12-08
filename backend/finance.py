@@ -738,6 +738,52 @@ async def get_profit_and_loss_report(
 
           union all
 
+          -- Transaksi yang belum memiliki jurnal pendapatan tetap masuk satu
+          -- kali; rincian split payment dijumlahkan per transaksi.
+          select
+            '4-40000' as account_code,
+            'Pendapatan' as account_name,
+            'Pendapatan' as account_category,
+            'revenue' as account_type,
+            sum(coalesce(nullif(payment_totals.amount, 0), trx.total, 0)) as balance
+          from public.transactions as trx
+          left join lateral (
+            select sum(coalesce(nullif(payment.value->>'amount', '')::numeric, 0)) as amount
+            from jsonb_array_elements(
+              case
+                when jsonb_typeof(to_jsonb(trx)->'payments') = 'array'
+                  then to_jsonb(trx)->'payments'
+                else '[]'::jsonb
+              end
+            ) as payment(value)
+          ) as payment_totals on true
+          where (trx.date at time zone 'Asia/Makassar')::date >= $1::date
+            and (trx.date at time zone 'Asia/Makassar')::date < $2::date
+            and coalesce(trx.status, 'paid') <> 'void'
+            and trx.total > 0
+            and not exists (
+              select 1
+              from public.general_ledger as sales_ledger
+              where (
+                (
+                  sales_ledger.source_type = 'transaction'
+                  and sales_ledger.source_id = trx.id
+                )
+                or sales_ledger.reference_number = trx.id::text
+                or sales_ledger.reference_number = 'POS-' || left(trx.id::text, 8)
+              )
+                and (
+                  sales_ledger.account_code = '4-40000'
+                  or sales_ledger.account_type = 'revenue'
+                  or (
+                    coalesce(sales_ledger.account_code, '') like '4-%'
+                    and coalesce(nullif(sales_ledger.credit_amount, 0), sales_ledger.credit, 0) > 0
+                  )
+                )
+            )
+
+          union all
+
                     select
                         ledger.account_code,
                         ledger.account_name,
