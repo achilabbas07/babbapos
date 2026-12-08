@@ -16,28 +16,32 @@ const formatDateLabel = (value) => {
   return parsed.toLocaleDateString("id-ID", { dateStyle: "long" });
 };
 
-const formatDateTime = (value) => {
-  if (!value) return "-";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return String(value);
-  return parsed.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
-};
-
 const safeNumber = (value) => {
   const amount = Number(value);
   return Number.isFinite(amount) ? amount : 0;
 };
 
+const accountTypeLabel = (type) => ({ liability: "Liabilitas", equity: "Ekuitas" }[type] || type || "-");
+
 /**
- * Ekspor ringkasan posisi keuangan (neraca) + riwayat jurnal ke PDF.
+ * Ekspor ringkasan posisi keuangan (neraca) ke PDF.
+ *
+ * Halaman Neraca hanya memuat posisi kumulatif (bukan mutasi per rentang
+ * tanggal), sehingga tabel riwayat jurnal terbaru TIDAK lagi disertakan di
+ * sini — riwayat jurnal lengkap tersedia di halaman Jurnal yang terpisah.
  *
  * @param {object} params
  * @param {object} params.position  Ringkasan posisi keuangan kumulatif.
- * @param {Array}  params.transactions Riwayat jurnal terbaru.
- * @param {string} params.startDate Tanggal mulai filter (YYYY-MM-DD).
- * @param {string} params.endDate   Tanggal akhir filter (YYYY-MM-DD).
+ * @param {Array}  params.assetAccounts Akun aset pada neraca.
+ * @param {Array}  params.liabilityEquityAccounts Akun liabilitas & ekuitas.
+ * @param {string} params.asOfDate  Tanggal acuan "Per Tanggal" (YYYY-MM-DD).
  */
-export function downloadFinancePositionPDF({ position = {}, transactions = [], startDate, endDate }) {
+export function downloadFinancePositionPDF({
+  position = {},
+  assetAccounts = [],
+  liabilityEquityAccounts = [],
+  asOfDate,
+}) {
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
@@ -51,13 +55,7 @@ export function downloadFinancePositionPDF({ position = {}, transactions = [], s
 
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(9);
-  pdf.text(`Posisi per: ${formatDateLabel(endDate)}`, pageWidth / 2, 29, { align: "center" });
-  pdf.text(
-    `Periode jurnal: ${formatDateLabel(startDate)} s.d. ${formatDateLabel(endDate)}`,
-    pageWidth / 2,
-    34,
-    { align: "center" },
-  );
+  pdf.text(`Posisi per: ${formatDateLabel(asOfDate)}`, pageWidth / 2, 29, { align: "center" });
 
   const summaryRows = [
     ["Total Kas & Bank", formatCurrency(position.cash_bank)],
@@ -65,12 +63,14 @@ export function downloadFinancePositionPDF({ position = {}, transactions = [], s
     ["Total Aset", formatCurrency(position.total_assets)],
     ["Total Liabilitas", formatCurrency(position.total_liabilities)],
     ["Ekuitas (akun modal)", formatCurrency(position.equity_accounts)],
+    ["Harga Pokok Penjualan (HPP)", formatCurrency(position.hpp)],
+    ["Total Beban Operasional", formatCurrency(position.total_expense)],
     ["Laba Berjalan (kumulatif)", formatCurrency(position.net_profit)],
     ["Total Liabilitas & Ekuitas", formatCurrency(position.total_liabilities_equity)],
   ];
 
   autoTable(pdf, {
-    startY: 40,
+    startY: 35,
     head: [["Ringkasan Posisi Keuangan", "Nilai"]],
     body: summaryRows,
     theme: "grid",
@@ -84,7 +84,7 @@ export function downloadFinancePositionPDF({ position = {}, transactions = [], s
   });
 
   const difference = safeNumber(position.difference);
-  let cursorY = (pdf.lastAutoTable?.finalY || 40) + 6;
+  let cursorY = (pdf.lastAutoTable?.finalY || 35) + 6;
   pdf.setFontSize(9);
   if (Math.abs(difference) < 0.5) {
     pdf.setTextColor(22, 101, 52);
@@ -98,31 +98,51 @@ export function downloadFinancePositionPDF({ position = {}, transactions = [], s
   cursorY += 6;
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(11);
-  pdf.text("Riwayat Jurnal Terbaru", margin, cursorY);
+  pdf.text("Rincian Aset", margin, cursorY);
   pdf.setFont("helvetica", "normal");
 
   autoTable(pdf, {
     startY: cursorY + 3,
-    head: [["Tanggal", "Keterangan", "Kode Akun", "Nilai"]],
-    body: (transactions || []).map((row) => {
-      const debit = safeNumber(row.debit);
-      const credit = safeNumber(row.kredit);
-      const isCredit = debit <= 0 && credit > 0;
-      return [
-        formatDateTime(row.tanggal),
-        row.keterangan || "-",
-        row.kode_akun || "-",
-        `${formatCurrency(isCredit ? credit : debit)}${isCredit ? " K" : ""}`,
-      ];
-    }),
+    head: [["Kode akun", "Nama akun", "Saldo akhir"]],
+    body: (assetAccounts || []).map((row) => [
+      row.account_code || "-",
+      row.account_name || "-",
+      formatCurrency(row.balance),
+    ]),
     theme: "grid",
-    headStyles: { fillColor: [30, 64, 86], halign: "center" },
-    styles: { font: "helvetica", fontSize: 8, cellPadding: 2.2, overflow: "linebreak" },
+    headStyles: { fillColor: [30, 64, 86], halign: "left" },
+    styles: { font: "helvetica", fontSize: 8.5, cellPadding: 2.2, overflow: "linebreak" },
     columnStyles: {
-      0: { cellWidth: 34 },
+      0: { cellWidth: 26 },
       1: { cellWidth: "auto" },
-      2: { cellWidth: 24 },
-      3: { cellWidth: 34, halign: "right" },
+      2: { cellWidth: 38, halign: "right" },
+    },
+    margin: { left: margin, right: margin },
+  });
+
+  cursorY = (pdf.lastAutoTable?.finalY || cursorY) + 8;
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(11);
+  pdf.text("Rincian Liabilitas & Ekuitas", margin, cursorY);
+  pdf.setFont("helvetica", "normal");
+
+  autoTable(pdf, {
+    startY: cursorY + 3,
+    head: [["Kode akun", "Nama akun", "Kelompok", "Saldo akhir"]],
+    body: (liabilityEquityAccounts || []).map((row) => [
+      row.account_code || "-",
+      row.account_name || "-",
+      accountTypeLabel(row.account_type),
+      formatCurrency(row.balance),
+    ]),
+    theme: "grid",
+    headStyles: { fillColor: [30, 64, 86], halign: "left" },
+    styles: { font: "helvetica", fontSize: 8.5, cellPadding: 2.2, overflow: "linebreak" },
+    columnStyles: {
+      0: { cellWidth: 26 },
+      1: { cellWidth: "auto" },
+      2: { cellWidth: 28 },
+      3: { cellWidth: 38, halign: "right" },
     },
     margin: { left: margin, right: margin, bottom: 20 },
     didDrawPage: () => {
@@ -139,6 +159,6 @@ export function downloadFinancePositionPDF({ position = {}, transactions = [], s
     },
   });
 
-  const filenameDate = (endDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, "");
+  const filenameDate = (asOfDate || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, "");
   pdf.save(`Neraca_Warkop_Babba_${filenameDate}.pdf`);
 }

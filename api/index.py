@@ -1805,19 +1805,21 @@ async def finance_chart_of_accounts(
 @api.get("/v1/finance/position-summary")
 async def finance_position_summary(
     response: Response,
+    as_of_date: Optional[date] = None,
     end_date: Optional[date] = None,
     _: User = Depends(ADMIN),
 ):
-    """Posisi keuangan (neraca) kumulatif sampai ``end_date``.
+    """Posisi keuangan (neraca) kumulatif sampai ``as_of_date``.
 
-    Saldo ditarik dari awal usaha (seluruh general_ledger) hingga tanggal akhir
-    filter, bukan mutasi per rentang tanggal. Laba berjalan kumulatif sudah
-    dimasukkan ke ekuitas sehingga Aset = Liabilitas + Ekuitas.
+    Saldo ditarik dari awal usaha (seluruh general_ledger) hingga tanggal acuan,
+    bukan mutasi per rentang tanggal. Laba berjalan kumulatif sudah dimasukkan
+    ke ekuitas sehingga Aset = Liabilitas + Ekuitas. ``end_date`` tetap diterima
+    sebagai alias agar pemanggil lama tidak patah.
     """
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     try:
         await db.connect()
-        data = await get_financial_position_summary(db.pool, end_date)
+        data = await get_financial_position_summary(db.pool, as_of_date, end_date)
     except Exception as error:
         logger.exception("Failed to load finance position summary")
         raise HTTPException(500, "Gagal memuat ringkasan posisi keuangan.") from error

@@ -1375,6 +1375,74 @@ def test_financial_position_summary_without_end_date_reads_all_ledger_rows():
     assert result["accounts"] == []
 
 
+def test_financial_position_summary_accepts_as_of_date_and_end_date_alias():
+    """Neraca memakai tanggal acuan tunggal.
+
+    `as_of_date` adalah nama resmi; `end_date` tetap diterima sebagai alias agar
+    pemanggil lama (yang mengirim `end_date`) tidak patah. Keduanya dipetakan ke
+    satu filter kumulatif yang sama (``ledger.transaction_date <= $1``).
+    """
+    class FakePool:
+        def __init__(self):
+            self.sql = ""
+            self.args = ()
+
+        async def fetch(self, sql, *args):
+            self.sql = sql
+            self.args = args
+            return []
+
+    as_of_pool = FakePool()
+    as_of_result = asyncio.run(get_financial_position_summary(as_of_pool, date(2026, 10, 31)))
+    assert as_of_pool.args == (date(2026, 10, 31),)
+    assert as_of_result["as_of"] == "2026-10-31"
+
+    alias_pool = FakePool()
+    alias_result = asyncio.run(get_financial_position_summary(alias_pool, end_date=date(2026, 9, 30)))
+    # Alias `end_date` tetap berperilaku sebagai tanggal acuan kumulatif.
+    assert alias_pool.args == (date(2026, 9, 30),)
+    assert alias_result["as_of"] == "2026-09-30"
+    assert "ledger.transaction_date <= $1" in alias_pool.sql
+
+    # `as_of_date` menang bila keduanya dikirim.
+    both_pool = FakePool()
+    asyncio.run(get_financial_position_summary(both_pool, date(2026, 8, 1), date(2026, 7, 1)))
+    assert both_pool.args == (date(2026, 8, 1),)
+
+
+def test_financial_position_summary_classifies_hpp_consistently_with_profit_loss():
+    """Laba berjalan di Neraca harus mengikuti klasifikasi Pendapatan/HPP/Beban yang
+    sama dengan laporan Laba Rugi: akun HPP ("Beban Pokok Pendapatan") TIDAK
+    boleh masuk Pendapatan sekalipun database salah melabelinya revenue."""
+    class FakePool:
+        def __init__(self):
+            self.sql = ""
+            self.args = ()
+
+        async def fetch(self, sql, *args):
+            self.sql = sql
+            self.args = args
+            return [
+                {"account_code": "1-10001", "account_name": "Kas Tunai", "account_type": "asset", "balance": Decimal("1000000")},
+                {"account_code": "3-30000", "account_name": "Modal Pemilik", "account_type": "equity", "balance": Decimal("500000")},
+                {"account_code": "4-40000", "account_name": "Pendapatan Penjualan", "account_type": "revenue", "balance": Decimal("1000000")},
+                # HPP salah dilabeli revenue oleh view/database (namanya memuat "pendapatan").
+                {"account_code": "5-50000", "account_name": "Beban Pokok Pendapatan", "account_type": "revenue", "balance": Decimal("175000")},
+                {"account_code": "6-60000", "account_name": "Beban Operasional", "account_type": "expense", "balance": Decimal("250000")},
+            ]
+
+    pool = FakePool()
+    result = asyncio.run(get_financial_position_summary(pool, date(2026, 10, 31)))
+
+    assert result["hpp"] == Decimal("175000.00")
+    assert result["total_expense"] == Decimal("250000.00")
+    # Laba berjalan = pendapatan - HPP - beban (HPP tidak ikut menambah pendapatan).
+    assert result["net_profit"] == Decimal("575000.00")
+    assert result["total_equity"] == Decimal("1075000.00")
+    assert result["total_liabilities_equity"] == Decimal("1075000.00")
+    assert result["difference"] == Decimal("-75000.00")
+
+
 def test_recent_finance_transactions_returns_five_latest_journal_rows():
     class FakeConnection:
         sql = ""

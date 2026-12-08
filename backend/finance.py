@@ -2710,6 +2710,7 @@ _POSITION_ACCOUNT_TYPE_SQL = """
 async def get_financial_position_summary(
         pool: Any,
         as_of_date: Optional[date] = None,
+        end_date: Optional[date] = None,
 ) -> dict[str, Any]:
         """Ringkasan posisi keuangan (neraca) kumulatif sampai ``as_of_date``.
 
@@ -2718,7 +2719,13 @@ async def get_financial_position_summary(
         mutasi ``general_ledger`` sejak awal usaha sampai tanggal tersebut. Laba
         berjalan (pendapatan - beban kumulatif) dimasukkan ke komponen ekuitas agar
         Aset = Liabilitas + Ekuitas tetap seimbang.
+
+        ``end_date`` dipertahankan sebagai alias kompatibilitas: pemanggil lama
+        yang masih mengirim ``end_date`` diperlakukan sama seperti ``as_of_date``
+        (hanya dipakai bila ``as_of_date`` kosong), sehingga kontrak tanggal acuan
+        tidak pernah berubah menjadi filter rentang.
         """
+        as_of_date = as_of_date or end_date
         rows = await pool.fetch(
                 f"""
                 with classified_ledger as (
@@ -2769,6 +2776,7 @@ async def get_financial_position_summary(
         total_liabilities = Decimal("0.00")
         equity_accounts = Decimal("0.00")
         total_revenue = Decimal("0.00")
+        total_hpp = Decimal("0.00")
         total_expense = Decimal("0.00")
         accounts: list[dict[str, Any]] = []
 
@@ -2804,11 +2812,21 @@ async def get_financial_position_summary(
                                 "balance": balance,
                         })
                 elif account_type == "revenue":
-                        total_revenue += balance
+                        # Akun HPP yang (salah) dilabeli Pendapatan oleh view/database
+                        # TIDAK boleh menambah Pendapatan: "Beban Pokok Pendapatan"
+                        # memuat kata "pendapatan" sehingga rawan salah klasifikasi.
+                        # Klasifikasi harus konsisten dengan laporan Laba Rugi.
+                        if is_hpp_account_name(row["account_name"]):
+                                total_hpp += balance
+                        else:
+                                total_revenue += balance
                 elif account_type == "expense":
-                    total_expense += balance
+                    if is_hpp_account_name(row["account_name"]):
+                        total_hpp += balance
+                    else:
+                        total_expense += balance
 
-        net_profit = _money(total_revenue - total_expense)
+        net_profit = _money(total_revenue - total_hpp - total_expense)
         total_equity = _money(equity_accounts + net_profit)
         total_liabilities_equity = _money(total_liabilities + total_equity)
 
@@ -2819,6 +2837,8 @@ async def get_financial_position_summary(
                 "total_assets": _money(total_assets),
                 "total_liabilities": _money(total_liabilities),
                 "equity_accounts": _money(equity_accounts),
+                "hpp": _money(total_hpp),
+                "total_expense": _money(total_expense),
                 "net_profit": net_profit,
                 "total_equity": total_equity,
                 "total_liabilities_equity": total_liabilities_equity,
