@@ -36,11 +36,12 @@ def test_profit_loss_aggregates_account_and_expense_sources_for_requested_date_r
             assert "payment.value->>'payment_method'" in normalized_query
             assert "payment.value->>'metode'" in normalized_query
             assert "'cash', 'tunai', 'qris', 'card', 'credit', 'credit card', 'debit'" in normalized_query
-            assert (
-                "coalesce(nullif(payment.value->>'amount', ''), "
-                "nullif(payment.value->>'nominal', ''), '') "
-                "~ '^[0-9]+([.][0-9]+)?$'"
-            ) in normalized_query
+            # `normalized_query` collapses whitespace, so a multiline
+            # `coalesce(` becomes `coalesce( `. Assert the args and the
+            # numeric guard regex independently to stay format-agnostic.
+            assert "nullif(payment.value->>'amount', '')," in normalized_query
+            assert "nullif(payment.value->>'nominal', '')," in normalized_query
+            assert "~ '^[0-9]+([.][0-9]+)?$'" in normalized_query
             assert "when payment_totals.amount = trx.total::numeric then payment_totals.amount" in normalized_query
             assert "else trx.total::numeric" in normalized_query
             assert "sales_ledger.source_type = 'transaction'" in normalized_query
