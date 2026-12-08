@@ -28,6 +28,11 @@ def test_profit_loss_aggregates_account_and_expense_sources_for_requested_date_r
             assert normalized_query.index("when account_code = '5-51099'") < normalized_query.index(
                 "when coalesce(account_code, '') like '5-%'"
             )
+            # Gerbang anti-HPP: SETIAP cabang pendapatan (kategori & nama) harus
+            # menolak nama akun HPP supaya "Beban Pokok Pendapatan"/HPP tidak
+            # pernah mengurangi total Pendapatan.
+            assert "and lower(coalesce(account_name, '')) not like '%beban pokok%'" in normalized_query
+            assert "and lower(coalesce(account_name, '')) not like '%hpp%'" in normalized_query
             assert "where account_type not in ('operating_expense', 'balance_sheet')" in normalized_query
             assert "from public.expenses as expense" in normalized_query
             assert "from public.transactions as trx" in normalized_query
@@ -203,3 +208,103 @@ def test_profit_loss_aggregates_account_and_expense_sources_for_requested_date_r
     # Hanya akun 5-50000 yang menjadi baris HPP; akun 5- lain (mis. 5-50100
     # "Beban HPP - Tissu") tidak lagi ditampilkan agar tidak dobel.
     assert [row["account_code"] for row in report["rows"] if row["account_type"] == "cogs"] == ["5-50000"]
+
+
+def test_hpp_account_never_counted_as_revenue_even_when_view_mislabels_it():
+    """Akun HPP/Beban Pokok Pendapatan tidak pernah dihitung sebagai Pendapatan.
+
+    Perbaikan utama ada di definisi view (migrasi
+    ``migrate_profit_loss_revenue_classification.sql``) yang menguji pola HPP
+    lebih dulu. Sebagai jaring pengaman di sisi Python, baris apa pun yang
+    NAMANYA memuat HPP ("beban pokok"/"hpp") tidak boleh dihitung sebagai
+    ``revenue`` meski ``account_type`` dari view/DB salah melabelinya
+    ``revenue``. Uji ini memasukkan baris akun 5-50000 ("Beban Pokok Pendapatan")
+    dengan label revenue dan saldo debit pecahan, lalu memastikan laporan
+    membuangnya dari Pendapatan sehingga total Pendapatan tetap bulat.
+    """
+
+    class FakePool:
+        async def fetch(self, query, *args):
+            normalized_query = " ".join(query.lower().split())
+            # Gerbang anti-HPP ada di cabang kategori maupun nama akun.
+            assert "not like '%beban pokok%'" in normalized_query
+            assert "not like '%hpp%'" in normalized_query
+            return [
+                {
+                    "account_code": "4-40000",
+                    "account_name": "Pendapatan",
+                    "account_category": "Pendapatan",
+                    "account_type": "revenue",
+                    "balance": Decimal("38633000.00"),
+                },
+                {
+                    # Baris yang SALAH dilabeli view lama: account_type='revenue'
+                    # padahal ini HPP (kode 5-50000) dengan saldo debit pecahan.
+                    "account_code": "5-50000",
+                    "account_name": "Beban Pokok Pendapatan",
+                    "account_category": "Pendapatan",
+                    "account_type": "revenue",
+                    "balance": Decimal("-172362.72"),
+                },
+            ]
+
+        async def fetchrow(self, query, *args):
+            normalized_query = " ".join(query.lower().split())
+            if "as sales_discount" in normalized_query:
+                return {"sales_discount": Decimal("0")}
+            if "as ledger_discount" in normalized_query:
+                return {"ledger_discount": Decimal("0")}
+            return {"hpp": Decimal("5000000.00"), "missing_products": 0}
+
+    report = asyncio.run(
+        get_profit_and_loss_report(
+            FakePool(),
+            start_date=date(2026, 11, 1),
+            end_date=date(2026, 12, 1),
+        )
+    )
+
+    # Pendapatan TIDAK boleh dipotong saldo HPP pecahan -> tetap bulat.
+    assert report["summary"]["revenue"] == Decimal("38633000.00")
+    assert report["summary"]["revenue"] == report["summary"]["revenue"].to_integral_value()
+    # Tidak ada baris Pendapatan yang berasal dari akun HPP.
+    revenue_rows = [row for row in report["rows"] if row["account_type"] == "revenue"]
+    assert [row["account_code"] for row in revenue_rows] == ["4-40000"]
+    assert "Beban Pokok Pendapatan" not in [row["account_name"] for row in revenue_rows]
+
+
+def test_profit_loss_view_sql_classifies_hpp_before_revenue():
+    """Definisi view (migrasi) harus menguji HPP SEBELUM pola '%pendapatan%'.
+
+    Ini adalah akar masalah: bila cabang '%pendapatan%' diperiksa lebih dulu,
+    akun "Beban Pokok Pendapatan" ikut dilabeli revenue. Selain urutan, definisi
+    harus memuat gerbang ``account_type <> 'expense'`` sebagai jaring pengaman.
+    """
+    import re
+    from pathlib import Path
+
+    def strip_sql_comments(sql: str) -> str:
+        sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.DOTALL)
+        sql = re.sub(r"--[^\n]*", " ", sql)
+        return sql
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    migration = (backend_dir / "supabase" / "migrate_profit_loss_revenue_classification.sql").read_text(
+        encoding="utf-8"
+    )
+    canonical = (backend_dir / "supabase" / "migrate_finance_module.sql").read_text(encoding="utf-8")
+
+    for sql, label in ((migration, "migration"), (canonical, "canonical")):
+        lowered = strip_sql_comments(sql).lower()
+        beban_pokok_pos = lowered.index("like '%beban pokok%'")
+        hpp_pos = lowered.index("like '%hpp%'")
+        pendapatan_pos = lowered.index("like '%pendapatan%'")
+        # HPP diuji lebih dulu di dalam CASE account_type.
+        assert beban_pokok_pos < pendapatan_pos, label
+        assert hpp_pos < pendapatan_pos, label
+        # Gerbang account_type sebagai jaring pengaman pada cabang pendapatan.
+        assert "coalesce(gl.account_type, '') <> 'expense'" in lowered, label
+        # View tetap hanya membaca kolom legacy debit/credit (bukan *_amount).
+        assert "coalesce(gl.debit, 0)" in lowered and "coalesce(gl.credit, 0)" in lowered, label
+        assert "debit_amount" not in lowered, label
+

@@ -91,25 +91,41 @@ create or replace view public.view_profit_and_loss as
 select
   coalesce(gl.account_id::text, '0') as account_id,
   case
-    when lower(gl.account_name) like '%pendapatan%'
-      or lower(gl.account_name) like '%omset%' then 'Pendapatan'
+    -- HPP / Beban Pokok Pendapatan HARUS diuji lebih dulu daripada pola
+    -- '%pendapatan%' supaya akun "Beban Pokok Pendapatan" (5-50000) tidak
+    -- salah dilabeli sebagai Pendapatan.
     when lower(gl.account_name) like '%beban pokok%'
       or lower(gl.account_name) like '%hpp%'
       or lower(gl.account_name) like '%tissu%'
       or lower(gl.account_name) like '%bumbu%'
       or lower(gl.account_name) like '%persediaan bahan%'
-      or lower(gl.account_name) like '%persediaan barang%' then 'Beban Pokok Pendapatan'
+      or lower(gl.account_name) like '%persediaan barang%'
+      or lower(gl.account_name) like '%air galon%'
+      or lower(gl.account_name) like '%es kristal%'
+      or lower(gl.account_name) like '%fullcream%'
+      or lower(gl.account_name) like '%cup/sealer%'
+      or lower(gl.account_name) like '%bayar cemilan%' then 'Beban Pokok Pendapatan'
+    when lower(gl.account_name) like '%pendapatan%'
+      or lower(gl.account_name) like '%omset%' then 'Pendapatan'
     else coalesce(gl.account_name, 'Beban Operasional Lainnya')
   end as account_name,
   case
-    when lower(gl.account_name) like '%pendapatan%'
-      or lower(gl.account_name) like '%omset%' then 'revenue'
     when lower(gl.account_name) like '%beban pokok%'
       or lower(gl.account_name) like '%hpp%'
       or lower(gl.account_name) like '%tissu%'
       or lower(gl.account_name) like '%bumbu%'
       or lower(gl.account_name) like '%persediaan bahan%'
-      or lower(gl.account_name) like '%persediaan barang%' then 'cost_of_goods_sold'
+      or lower(gl.account_name) like '%persediaan barang%'
+      or lower(gl.account_name) like '%air galon%'
+      or lower(gl.account_name) like '%es kristal%'
+      or lower(gl.account_name) like '%fullcream%'
+      or lower(gl.account_name) like '%cup/sealer%'
+      or lower(gl.account_name) like '%bayar cemilan%' then 'cost_of_goods_sold'
+    when (
+        lower(gl.account_name) like '%pendapatan%'
+        or lower(gl.account_name) like '%omset%'
+      )
+      and coalesce(gl.account_type, '') <> 'expense' then 'revenue'
     when lower(gl.account_name) like '%kas%'
       or lower(gl.account_name) like '%bank%'
       or lower(gl.account_name) like '%qris%'
@@ -119,8 +135,11 @@ select
   coalesce(gl.debit, 0) as total_debit,
   coalesce(gl.credit, 0) as total_credit,
   case
-    when lower(gl.account_name) like '%pendapatan%'
-      or lower(gl.account_name) like '%omset%'
+    when (
+        lower(gl.account_name) like '%pendapatan%'
+        or lower(gl.account_name) like '%omset%'
+      )
+      and coalesce(gl.account_type, '') <> 'expense'
       then coalesce(gl.credit, 0) - coalesce(gl.debit, 0)
     else coalesce(gl.debit, 0) - coalesce(gl.credit, 0)
   end as balance,

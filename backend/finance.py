@@ -53,6 +53,26 @@ def is_hpp_detail_account_code(account_code: Optional[str]) -> bool:
     """True bila kode akun termasuk kelompok biaya penunjang HPP (seri 8-)."""
     return str(account_code or "").strip().startswith(ACCOUNT_HPP_DETAIL_PREFIX)
 
+# Nama akun yang menandakan HPP / Beban Pokok Pendapatan. Gerbang anti-HPP di
+# bawah memakai daftar ini agar akun HPP TIDAK PERNAH dihitung sebagai
+# Pendapatan, sekalipun view/database salah melabelinya ``account_type =
+# 'revenue'`` (mis. "Beban Pokok Pendapatan" 5-50000 yang namanya memuat
+# "pendapatan").
+HPP_ACCOUNT_NAME_MARKERS = (
+    "beban pokok",
+    "hpp",
+    "tissu",
+    "bumbu",
+    "persediaan bahan",
+    "persediaan barang",
+)
+
+
+def is_hpp_account_name(account_name: Optional[str]) -> bool:
+    """True bila nama akun menandakan HPP / Beban Pokok Pendapatan."""
+    normalized = str(account_name or "").strip().casefold()
+    return any(marker in normalized for marker in HPP_ACCOUNT_NAME_MARKERS)
+
 KATEGORI_PENGELUARAN_FALLBACK = {
     "pembelian bahan baku": ACCOUNT_PERSEDIAAN_BAHAN_ID,
     "biaya operasional": ACCOUNT_BEBAN_OPERASIONAL_ID,
@@ -621,8 +641,17 @@ async def get_profit_and_loss_report(
                                 when coalesce(account_code, '') like '8-%'
                                     or lower(account_category) like 'bahan penunjang%'
                                     then 'cost_of_goods_sold'
-                when lower(account_category) in ('revenue', 'income')
-                  or lower(account_category) like 'pendapatan%'
+                -- Gerbang anti-HPP ditempel di SETIAP cabang pendapatan: nama
+                -- akun yang memuat 'beban pokok'/'hpp' TIDAK PERNAH dianggap
+                -- pendapatan meski kategori/kode akunnya "Pendapatan"/"4-".
+                -- Inilah yang mencegah "Beban Pokok Pendapatan" (5-50000)
+                -- mengurangi total Pendapatan.
+                when (
+                    lower(account_category) in ('revenue', 'income')
+                    or lower(account_category) like 'pendapatan%'
+                  )
+                  and lower(coalesce(account_name, '')) not like '%beban pokok%'
+                  and lower(coalesce(account_name, '')) not like '%hpp%'
                   then 'revenue'
                 when coalesce(account_code, '') like '5-%'
                   then 'cost_of_goods_sold'
@@ -650,8 +679,14 @@ async def get_profit_and_loss_report(
                   or coalesce(account_code, '') like '3-%'
                   or lower(account_category) in ('asset', 'liability', 'equity', 'balance_sheet')
                   then 'balance_sheet'
-                when lower(account_name) like '%pendapatan%'
-                  or lower(account_name) like '%omset%'
+                -- Cabang pendapatan dari NAMA akun juga dijaga agar nama yang
+                -- memuat 'beban pokok'/'hpp' (HPP) tidak pernah masuk Pendapatan.
+                when (
+                    lower(account_name) like '%pendapatan%'
+                    or lower(account_name) like '%omset%'
+                  )
+                  and lower(coalesce(account_name, '')) not like '%beban pokok%'
+                  and lower(coalesce(account_name, '')) not like '%hpp%'
                   then 'revenue'
                 when lower(account_name) like '%kas%'
                   or lower(account_name) like '%bank%'
@@ -1163,6 +1198,12 @@ async def get_profit_and_loss_report(
         account_type = account_type_aliases.get(str(report_row.get("account_type") or "").strip().lower())
         if account_type is None:
             raise ValueError(f"Tipe akun laporan laba-rugi tidak didukung: {report_row.get('account_type')!r}.")
+        # Gerbang anti-HPP: akun bernama HPP/Beban Pokok Pendapatan tidak pernah
+        # dihitung sebagai Pendapatan, apa pun label account_type dari view/DB
+        # (mis. "Beban Pokok Pendapatan" 5-50000 yang memuat kata "pendapatan").
+        # Ini mencegah nilai debit pecahan HPP mengurangi total Pendapatan.
+        if account_type == "revenue" and is_hpp_account_name(report_row.get("account_name")):
+            account_type = "cogs"
         try:
             balance = Decimal(str(report_row["balance"]))
         except (KeyError, TypeError, ValueError, InvalidOperation) as error:
