@@ -12,6 +12,7 @@ from routers.coa import router as coa_router
 from reports import router as reports_router
 from chat import router as chat_router
 from journal_report import router as journal_report_router
+from closing_book import router as closing_book_router
 from variants import (
     router as variants_router,
     load_variants,
@@ -1926,6 +1927,7 @@ app.include_router(coa_router)
 app.include_router(reports_router)
 app.include_router(chat_router)
 app.include_router(journal_report_router)
+app.include_router(closing_book_router)
 
 configured_origins = [
     origin.strip().rstrip("/")

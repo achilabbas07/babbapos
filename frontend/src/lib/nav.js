@@ -1,5 +1,5 @@
 import {
-  ShoppingCart, LayoutGrid, ReceiptText, History, Users, UtensilsCrossed, Boxes, Truck, Wallet, BarChart3, UserCog, ClipboardList, Target, Store, BookOpen, Tags, LineChart, Ban, Gift, TicketPercent, Eye, MessageSquare,
+  ShoppingCart, LayoutGrid, ReceiptText, History, Users, UtensilsCrossed, Boxes, Truck, Wallet, BarChart3, UserCog, ClipboardList, Target, Store, BookOpen, Tags, LineChart, Ban, Gift, TicketPercent, Eye, MessageSquare, Lock,
 } from "lucide-react";
 
 const ALL = ["admin", "kasir", "waiter"];
@@ -42,6 +42,8 @@ export const FINANCE_NAV = [
   // "Laporan Jurnal Umum": audit/rekonsiliasi READ-ONLY public.general_ledger
   // (query malas + edit/hapus terbatas khusus jurnal manual). ADMIN-only.
   { to: "/admin/jurnal-umum", label: "Laporan Jurnal Umum", shortLabel: "Jurnal Umum", icon: History, roles: ADMIN },
+  // "Tutup Buku": kunci periode akuntansi bulanan + snapshot saldo (ADMIN-only).
+  { to: "/admin/tutup-buku", label: "Tutup Buku", shortLabel: "Tutup Buku", icon: Lock, roles: ADMIN },
   { to: "/coa", label: "Chart of Accounts", icon: BookOpen, roles: ADMIN },
   { to: "/admin/dashboard-keuangan", label: "Posisi Keuangan (Neraca)", icon: Wallet, roles: ADMIN },
   { to: "/admin/arus-kas", label: "Laporan Arus Kas", icon: BarChart3, roles: ADMIN },
@@ -180,6 +182,7 @@ export const NAV_GROUPS = [
       "/reports",
       "/admin/jurnal",
       "/admin/jurnal-umum",
+      "/admin/tutup-buku",
       "/coa",
       "/admin/dashboard-keuangan",
       "/admin/arus-kas",

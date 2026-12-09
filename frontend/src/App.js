@@ -25,6 +25,7 @@ import Profile from "@/pages/Profile";
 import { ProfileProvider } from "@/context/ProfileContext";
 import Journal from "@/pages/finance/Journal";
 import JournalReport from "@/pages/finance/JournalReport";
+import ClosingBook from "@/pages/finance/ClosingBook";
 import FinanceDashboard from "@/pages/finance/FinanceDashboard";
 import ProfitAndLoss from "@/pages/finance/ProfitAndLoss";
 import CashFlowStatement from "@/pages/finance/CashFlowStatement";
@@ -53,6 +54,7 @@ const PAGES = {
   "/admin/jurnal": Journal, "/admin/dashboard-keuangan": FinanceDashboard, "/admin/laba-rugi": ProfitAndLoss,
   "/admin/arus-kas": CashFlowStatement,
   "/admin/jurnal-umum": JournalReport,
+  "/admin/tutup-buku": ClosingBook,
   "/coa": COAManagement,
   "/promos": PromoManagement,
   "/point-reward-settings": PointRewardSettings,
