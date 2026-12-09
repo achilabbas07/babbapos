@@ -39,6 +39,9 @@ export const NAV = [
 
 export const FINANCE_NAV = [
   { to: "/admin/jurnal", label: "Input Jurnal Umum", icon: BookOpen, roles: ADMIN },
+  // "Laporan Jurnal Umum": audit/rekonsiliasi READ-ONLY public.general_ledger
+  // (query malas + edit/hapus terbatas khusus jurnal manual). ADMIN-only.
+  { to: "/admin/jurnal-umum", label: "Laporan Jurnal Umum", shortLabel: "Jurnal Umum", icon: History, roles: ADMIN },
   { to: "/coa", label: "Chart of Accounts", icon: BookOpen, roles: ADMIN },
   { to: "/admin/dashboard-keuangan", label: "Posisi Keuangan (Neraca)", icon: Wallet, roles: ADMIN },
   { to: "/admin/arus-kas", label: "Laporan Arus Kas", icon: BarChart3, roles: ADMIN },
@@ -176,6 +179,7 @@ export const NAV_GROUPS = [
       "/expenses",
       "/reports",
       "/admin/jurnal",
+      "/admin/jurnal-umum",
       "/coa",
       "/admin/dashboard-keuangan",
       "/admin/arus-kas",
