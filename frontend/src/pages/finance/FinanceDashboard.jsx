@@ -5,6 +5,15 @@ import { PageHeader, StatCard } from "@/components/PageHeader";
 import { api, errMsg, rp, todayStr } from "@/lib/api";
 import { FinanceError, FinanceTable, LoadingPanel, Money } from "./FinanceShared";
 
+const CANONICAL_INVENTORY_CODE = "1-10003";
+const CANONICAL_INVENTORY_NAME = "Persediaan Bahan Baku";
+
+const normalizeKey = (value) => String(value ?? "").trim().toLowerCase();
+
+const isCanonicalInventory = (account) =>
+  normalizeKey(account?.account_code) === normalizeKey(CANONICAL_INVENTORY_CODE) ||
+  normalizeKey(account?.account_name) === normalizeKey(CANONICAL_INVENTORY_NAME);
+
 const numberValue = (value) => {
   const amount = Number(value);
   return Number.isFinite(amount) ? amount : 0;
@@ -46,11 +55,46 @@ export default function FinanceDashboard() {
     };
   }, [positionSummary]);
 
-  const assetAccounts = useMemo(
-    () => (Array.isArray(positionSummary?.accounts) ? positionSummary.accounts : [])
-      .filter((account) => account.account_type === "asset"),
-    [positionSummary],
-  );
+  const assetAccounts = useMemo(() => {
+    const rawAssets = (Array.isArray(positionSummary?.accounts) ? positionSummary.accounts : [])
+      .filter((account) => account.account_type === "asset");
+
+    const mergedMap = new Map();
+    const order = [];
+
+    for (const account of rawAssets) {
+      const asInventory = isCanonicalInventory(account);
+      const code = asInventory
+        ? CANONICAL_INVENTORY_CODE
+        : String(account.account_code ?? "").trim();
+      const name = asInventory
+        ? CANONICAL_INVENTORY_NAME
+        : String(account.account_name ?? "").trim();
+      const groupKey = asInventory
+        ? `code:${normalizeKey(CANONICAL_INVENTORY_CODE)}`
+        : code && code !== "-"
+          ? `code:${normalizeKey(code)}`
+          : `name:${normalizeKey(name)}`;
+
+      if (!mergedMap.has(groupKey)) {
+        mergedMap.set(groupKey, {
+          ...account,
+          account_code: code || "-",
+          account_name: name || "-",
+          balance: numberValue(account.balance),
+        });
+        order.push(groupKey);
+      } else {
+        const current = mergedMap.get(groupKey);
+        current.balance += numberValue(account.balance);
+        if ((!current.account_code || current.account_code === "-") && code && code !== "-") {
+          current.account_code = code;
+        }
+      }
+    }
+
+    return order.map((key) => mergedMap.get(key));
+  }, [positionSummary]);
 
   const liabilityEquityAccounts = useMemo(() => {
     const accounts = Array.isArray(positionSummary?.accounts) ? positionSummary.accounts : [];
