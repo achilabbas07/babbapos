@@ -7,12 +7,24 @@ import { FinanceError, FinanceTable, LoadingPanel, Money } from "./FinanceShared
 
 const CANONICAL_INVENTORY_CODE = "1-10003";
 const CANONICAL_INVENTORY_NAME = "Persediaan Bahan Baku";
+const OPENING_DIFF_CODE = "3-30000";
+const OPENING_DIFF_NAME = "Selisih Penyesuaian Saldo Awal";
+const LEGACY_CASH_BANK_NAMES = new Set(["bank", "kas"]);
 
 const normalizeKey = (value) => String(value ?? "").trim().toLowerCase();
+
+const hasNoAccountCode = (code) => {
+  const normalized = normalizeKey(code);
+  return !normalized || normalized === "-";
+};
 
 const isCanonicalInventory = (account) =>
   normalizeKey(account?.account_code) === normalizeKey(CANONICAL_INVENTORY_CODE) ||
   normalizeKey(account?.account_name) === normalizeKey(CANONICAL_INVENTORY_NAME);
+
+const isLegacyUnassignedCashBank = (account) =>
+  hasNoAccountCode(account?.account_code) &&
+  LEGACY_CASH_BANK_NAMES.has(normalizeKey(account?.account_name));
 
 const numberValue = (value) => {
   const amount = Number(value);
@@ -55,9 +67,16 @@ export default function FinanceDashboard() {
     };
   }, [positionSummary]);
 
+  const legacyCashBankAdjustment = useMemo(() => {
+    const accounts = Array.isArray(positionSummary?.accounts) ? positionSummary.accounts : [];
+    return accounts
+      .filter((account) => account.account_type === "asset" && isLegacyUnassignedCashBank(account))
+      .reduce((total, account) => total + numberValue(account.balance), 0);
+  }, [positionSummary]);
+
   const assetAccounts = useMemo(() => {
     const rawAssets = (Array.isArray(positionSummary?.accounts) ? positionSummary.accounts : [])
-      .filter((account) => account.account_type === "asset");
+      .filter((account) => account.account_type === "asset" && !isLegacyUnassignedCashBank(account));
 
     const mergedMap = new Map();
     const order = [];
@@ -98,10 +117,38 @@ export default function FinanceDashboard() {
 
   const liabilityEquityAccounts = useMemo(() => {
     const accounts = Array.isArray(positionSummary?.accounts) ? positionSummary.accounts : [];
-    return accounts
+    const filtered = accounts
       .filter((account) => account.account_type === "liability" || account.account_type === "equity")
-      .sort((left, right) => String(left.account_code || "").localeCompare(String(right.account_code || "")));
-  }, [positionSummary]);
+      .map((account) => {
+        const isOpeningDiff =
+          normalizeKey(account.account_code) === normalizeKey(OPENING_DIFF_CODE) ||
+          normalizeKey(account.account_name) === normalizeKey(OPENING_DIFF_NAME);
+        if (!isOpeningDiff) return account;
+        return {
+          ...account,
+          balance: numberValue(account.balance) + legacyCashBankAdjustment,
+        };
+      });
+
+    const hasOpeningDiff = filtered.some(
+      (account) =>
+        normalizeKey(account.account_code) === normalizeKey(OPENING_DIFF_CODE) ||
+        normalizeKey(account.account_name) === normalizeKey(OPENING_DIFF_NAME),
+    );
+
+    if (!hasOpeningDiff && legacyCashBankAdjustment !== 0) {
+      filtered.push({
+        account_code: OPENING_DIFF_CODE,
+        account_name: OPENING_DIFF_NAME,
+        account_type: "equity",
+        balance: legacyCashBankAdjustment,
+      });
+    }
+
+    return filtered.sort((left, right) =>
+      String(left.account_code || "").localeCompare(String(right.account_code || "")),
+    );
+  }, [positionSummary, legacyCashBankAdjustment]);
 
   const loadDashboard = useCallback(async () => {
     setError("");
