@@ -1536,14 +1536,19 @@ async def reverse_checkout_journal_entries(
     connection: Any,
     transaction_id: str,
     total_hpp: Any = None,
+    created_by: Any = None,
+    reason: Optional[str] = None,
 ) -> None:
     """Membalik jurnal transaksi checkout yang sudah diposting.
 
     Baris asal di ``public.jurnal_entries`` dibalik posisinya (DEBIT <-> KREDIT)
-    dan disimpan kembali dengan ``transaction_id`` yang sama. Jika ``total_hpp``
-    bernilai lebih dari 0, pasangan jurnal HPP pembalik juga dicatat ke
-    ``public.jurnal_transaksi``. Bila tidak ada baris asal, fungsi ini tidak
-    melakukan apa pun (tanpa error).
+    dan disimpan kembali dengan ``transaction_id`` yang sama. Jurnal otoritatif
+    di ``public.general_ledger`` ikut dibalik (DEBIT <-> KREDIT) dan ditandai
+    ``source_type = 'void'`` + ``reference_number = 'VOID-<transaction_id>'``
+    agar saldo Kas/Bank, Pendapatan, Persediaan, dan Beban HPP pada buku besar
+    kembali seimbang setelah void. Jika ``total_hpp`` bernilai lebih dari 0,
+    pasangan jurnal HPP pembalik juga dicatat ke ``public.jurnal_transaksi``.
+    Bila tidak ada baris asal, fungsi ini tidak melakukan apa pun (tanpa error).
     """
     transaction_id = _required_journal_id(
         {"transaction_id": transaction_id},
@@ -1581,9 +1586,80 @@ async def reverse_checkout_journal_entries(
             reversal_entries,
         )
 
+    # --- Pembalikan otoritatif di public.general_ledger (idempoten) ---
+    void_reference = f"VOID-{transaction_id}"
+    existing_void = await connection.fetchval(
+        """
+        select 1
+        from public.general_ledger
+        where reference_number = $1
+           or (source_type = 'void' and source_id = $2)
+        limit 1
+        """,
+        void_reference,
+        transaction_id,
+    )
+    if existing_void is None:
+        gl_rows = await connection.fetch(
+            """
+            select transaction_date, entry_date, account_name, account_type,
+                   account_code, account_id, debit, credit
+            from public.general_ledger
+            where source_type = 'transaction' and source_id = $1
+            """,
+            transaction_id,
+        )
+        if not gl_rows:
+            gl_rows = await connection.fetch(
+                """
+                select transaction_date, entry_date, account_name, account_type,
+                       account_code, account_id, debit, credit
+                from public.general_ledger
+                where reference_number = $1
+                """,
+                transaction_id,
+            )
+        if gl_rows:
+            void_entry_id = uuid4()
+            void_description = f"VOID Penjualan {transaction_id}"
+            if reason and str(reason).strip():
+                void_description += f" | Alasan: {str(reason).strip()}"
+            reversal_rows = []
+            for row in gl_rows:
+                reversal_rows.append((
+                    void_entry_id,
+                    row["transaction_date"],
+                    row["entry_date"],
+                    void_description,
+                    row["account_name"],
+                    row["account_type"],
+                    row["account_code"],
+                    row["account_id"],
+                    _money(row["credit"]),
+                    _money(row["debit"]),
+                    created_by,
+                    "void",
+                    transaction_id,
+                    void_reference,
+                ))
+            await connection.executemany(
+                """
+                insert into public.general_ledger
+                  (entry_id, transaction_date, entry_date, description, account_name, account_type,
+                   account_code, account_id, debit, credit, debit_amount, credit_amount,
+                   created_by, source_type, source_id, reference_number)
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $9, $10, $11, $12, $13, $14)
+                """,
+                reversal_rows,
+            )
+
     if total_hpp is not None:
-        hpp_amount = _positive_journal_amount(total_hpp, "HPP")
-        if hpp_amount > 0:
+        try:
+            hpp_candidate = Decimal(str(total_hpp))
+        except (InvalidOperation, TypeError, ValueError):
+            hpp_candidate = None
+        if hpp_candidate is not None and math.isfinite(hpp_candidate) and hpp_candidate > 0:
+            hpp_amount = _positive_journal_amount(total_hpp, "HPP")
             group_id = str(uuid4())
             description = (
                 f"VOID HPP Checkout | Transaction: {transaction_id}"

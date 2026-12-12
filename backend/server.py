@@ -1544,7 +1544,9 @@ async def void_transaction(tid: str, body: VoidTransactionIn, request: Request, 
             async with conn.transaction():
                 if items:
                     await restore_checkout_stock(conn, items)
-                await reverse_checkout_journal_entries(conn, tid, total_hpp=total_hpp)
+                await reverse_checkout_journal_entries(
+                    conn, tid, total_hpp=total_hpp, created_by=user.id, reason=reason,
+                )
                 if trx_update:
                     await db.transactions.update_one({"_id": tid}, {"$set": trx_update}, connection=conn)
                 await db.void_logs.insert_one(void_doc, connection=conn)
