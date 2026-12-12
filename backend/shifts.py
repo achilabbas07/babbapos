@@ -16,7 +16,7 @@ from core import (
     now_local_iso,
     require_roles,
 )
-from finance import post_cash_movement_journal
+from finance import exclude_void_transactions, post_cash_movement_journal
 
 
 def transaction_cash_portion(trx: dict) -> float:
@@ -95,6 +95,12 @@ async def require_open_shift(user: User) -> dict:
 
 async def summarize(shift_id: str) -> dict:
     txs = await db.transactions.find({"shiftId": shift_id}).to_list(None)
+    # Kecualikan transaksi berstatus `void`: penjualan (tunai/non-tunai) + HPP-nya
+    # sudah dibalik oleh entri jurnal pembalik, sehingga transaksi void tidak
+    # boleh ikut dihitung pada rekap shift (tunai/non-tunai/expectedCash/selisih).
+    # Kolom `status` hanya ada setelah migrasi kolom void; sebelum itu helper ini
+    # tidak memfilter apa pun sehingga perilaku lama tetap sama.
+    txs = exclude_void_transactions(txs)
     movs = await db.cash_movements.find({"shiftId": shift_id}).to_list(None)
     cash_sales = sum(transaction_cash_portion(t) for t in txs)
     total_sales = sum(float(t["total"]) for t in txs)
