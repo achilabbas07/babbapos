@@ -19,6 +19,9 @@ from variants import (
     check_materials,
     consume_checkout_stock,
     restore_checkout_stock,
+    log_inventory_movements,
+    inventory_stock_snapshot,
+    log_purchase_stock_movements,
     product_num,
     variant_stock_by_product,
     variant_hpp,
@@ -747,6 +750,69 @@ async def delete_inventory(iid: str, _: User = Depends(ADMIN)):
     return {"ok": True}
 
 
+@api.get("/inventory/movements")
+async def list_inventory_movements(inventory_id: Optional[str] = None, direction: Optional[str] = None,
+                                   source_type: Optional[str] = None, limit: int = 100,
+                                   _: User = Depends(ADMIN)):
+    """Riwayat keluar-masuk stok bahan baku (`inventory_movements`).
+
+    Filter opsional: `inventory_id`, `direction` ('in'/'out'), `source_type`
+    ('checkout'/'void'/'stock_opname'/'purchase'), `limit` (1..500). Bila tabel
+    belum dimigrasi, kembalikan daftar kosong (bukan error) agar halaman tetap
+    berfungsi.
+    """
+    await db.connect()
+    clauses = []
+    args = []
+    if inventory_id:
+        args.append(inventory_id)
+        clauses.append(f"m.inventory_id = ${len(args)}")
+    if direction in ("in", "out"):
+        args.append(direction)
+        clauses.append(f"m.direction = ${len(args)}")
+    if source_type:
+        args.append(source_type)
+        clauses.append(f"m.source_type = ${len(args)}")
+    where = (" where " + " and ".join(clauses)) if clauses else ""
+    args.append(max(1, min(int(limit or 100), 500)))
+    try:
+        rows = await db.pool.fetch(
+            f"""
+            select m.id, m.inventory_id, i.name as inventory_name, i.unit as inventory_unit,
+                   m.direction, m.source_type, m.source_id, m.qty, m.stock_before, m.stock_after,
+                   m.notes, m.created_by, u.name as created_by_name, m.created_at
+            from public.inventory_movements m
+            left join public.inventory i on i.id = m.inventory_id
+            left join public.users u on u.id = m.created_by
+            {where}
+            order by m.created_at desc, m.id desc
+            limit ${len(args)}
+            """,
+            *args,
+        )
+    except asyncpg.exceptions.UndefinedTableError:
+        return []
+    return [
+        {
+            "id": row["id"],
+            "inventory_id": row["inventory_id"],
+            "inventory_name": row["inventory_name"] or row["inventory_id"],
+            "unit": row["inventory_unit"] or "",
+            "direction": row["direction"],
+            "source_type": row["source_type"],
+            "source_id": row["source_id"],
+            "qty": float(row["qty"]),
+            "stock_before": float(row["stock_before"]),
+            "stock_after": float(row["stock_after"]),
+            "notes": row["notes"] or "",
+            "created_by": row["created_by"],
+            "created_by_name": row["created_by_name"],
+            "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+        }
+        for row in rows
+    ]
+
+
 @api.post("/inventory/opname", status_code=201)
 async def create_inventory_opname(
     body: List[StockOpnameItemIn] = Body(..., min_length=1, max_length=500),
@@ -890,6 +956,26 @@ async def create_inventory_opname(
                         )
                         for row in opname_rows
                     ],
+                )
+
+                stage = "mencatat riwayat pergerakan stok opname"
+                await log_inventory_movements(
+                    connection,
+                    [
+                        {
+                            "inventory_id": row["item_id"],
+                            "direction": "in" if row["physical_qty"] > row["system_qty"] else "out",
+                            "source_type": "stock_opname",
+                            "source_id": str(session_id),
+                            "qty": abs(row["physical_qty"] - row["system_qty"]),
+                            "stock_before": row["system_qty"],
+                            "stock_after": row["physical_qty"],
+                            "notes": row["notes"] or "Penyesuaian stok opname",
+                        }
+                        for row in opname_rows
+                        if row["physical_qty"] != row["system_qty"]
+                    ],
+                    created_by=user.id,
                 )
 
                 loss_rows = [row for row in opname_rows if row["loss_value"] > 0]
@@ -1543,7 +1629,9 @@ async def void_transaction(tid: str, body: VoidTransactionIn, request: Request, 
         async with db.pool.acquire() as conn:
             async with conn.transaction():
                 if items:
-                    await restore_checkout_stock(conn, items)
+                    await restore_checkout_stock(
+                        conn, items, source_id=tid, created_by=user.id,
+                    )
                 await reverse_checkout_journal_entries(
                     conn, tid, total_hpp=total_hpp, created_by=user.id, reason=reason,
                 )
@@ -1714,7 +1802,9 @@ async def create_transaction(body: TransactionIn, request: Request, user: User =
                     checkout_lines,
                     checkout_codes,
                 )
-                await consume_checkout_stock(conn, items)
+                await consume_checkout_stock(
+                    conn, items, source_id=trx.id, created_by=user.id,
+                )
                 total_hpp = sum(
                     Decimal(str(item.get("hpp", 0) or 0))
                     * Decimal(str(item.get("qty", 0) or 0))
@@ -1801,7 +1891,17 @@ async def create_purchase(body: PurchaseIn, user: User = Depends(ADMIN)):
             async with conn.transaction():
                 if body.metode_pembayaran == "cash":
                     await require_cash_bank_funding_account(conn, body.sumber_dana_akun)
+                # Snapshot stok sebelum insert: trigger `purchases_add_stock`
+                # menambah stok AFTER INSERT, jadi selisih dihitung dari ini.
+                stock_before_purchase = await inventory_stock_snapshot(conn, ids)
                 await db.purchases.insert_one(purchase.to_mongo(), connection=conn)
+                await log_purchase_stock_movements(
+                    conn,
+                    purchase.id,
+                    ids,
+                    stock_before_purchase,
+                    created_by=user.id,
+                )
                 await post_finance_source(
                     conn,
                     "purchase",

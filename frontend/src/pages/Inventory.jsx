@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { Download, Pencil, Plus, ScanLine } from "lucide-react";
 import { api, errMsg, num, rp } from "@/lib/api";
 import { CACHE_KEYS } from "@/lib/localStore";
-import { loadWithCache } from "@/lib/offlineRead";
+import { loadWithCache, rangeCacheKey } from "@/lib/offlineRead";
 import { PageHeader, StatCard } from "@/components/PageHeader";
 import CachedDataNotice from "@/components/CachedDataNotice";
 import { FormDialog } from "@/components/FormDialog";
@@ -24,11 +24,24 @@ const FIELDS = [
 
 const status = (i) => (i.stock <= 0 ? ["Habis", "text-destructive bg-destructive/15"] : i.stock <= i.min_stock ? ["Menipis", "text-rose-700 bg-rose-100 animate-pulse"] : ["Aman", "text-emerald-700 bg-emerald-100"]);
 
+// Sumber pergerakan stok pada riwayat keluar-masuk bahan baku.
+const MOVEMENT_SOURCES = [
+  { value: "", label: "Semua sumber" },
+  { value: "checkout", label: "Penjualan (checkout)" },
+  { value: "void", label: "Void transaksi" },
+  { value: "stock_opname", label: "Stok opname" },
+  { value: "purchase", label: "Pembelian" },
+];
+const MOVEMENT_SOURCE_LABEL = { checkout: "Penjualan", void: "Void", stock_opname: "Stok Opname", purchase: "Pembelian" };
+const movementSourceLabel = (s) => MOVEMENT_SOURCE_LABEL[s] || s || "-";
+
 export default function Inventory() {
   const [items, setItems] = useState([]);
   const [dialog, setDialog] = useState(null);
   const [opnameOpen, setOpnameOpen] = useState(false);
   const [opnameHistory, setOpnameHistory] = useState([]);
+  const [movements, setMovements] = useState([]);
+  const [movementFilter, setMovementFilter] = useState("");
   const [fromCache, setFromCache] = useState(false);
   const [cachedAt, setCachedAt] = useState(null);
 
@@ -52,6 +65,16 @@ export default function Inventory() {
     if (result.canceled) return;
     if (result.data !== undefined) setOpnameHistory(Array.isArray(result.data) ? result.data : []);
   }), []);
+  const loadMovements = useCallback(() => {
+    const params = movementFilter ? { source_type: movementFilter } : {};
+    return loadWithCache(
+      rangeCacheKey("inventory/movements", params),
+      async () => (await api.get("/inventory/movements", { params: { ...params, limit: 100 } })).data,
+    ).then((result) => {
+      if (result.canceled) return;
+      if (result.data !== undefined) setMovements(Array.isArray(result.data) ? result.data : []);
+    });
+  }, [movementFilter]);
   const startOpname = async () => {
     try {
       const { data } = await api.get("/inventory");
@@ -73,6 +96,9 @@ export default function Inventory() {
     load();
     loadOpnameHistory();
   }, [load, loadOpnameHistory]);
+  useEffect(() => {
+    loadMovements();
+  }, [loadMovements]);
 
   const save = async (f) => {
     const body = { name: f.name, type: f.type || "Bahan Baku", unit: f.unit, stock: Number(f.stock) || 0, min_stock: Number(f.min_stock) || 0, cost_per_unit: Number(f.cost_per_unit) || 0 };
@@ -158,6 +184,54 @@ export default function Inventory() {
               ))}
               {!opnameHistory.length && (
                 <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">Belum ada riwayat stok opname.</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </section>
+      <section className="mt-8">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold">Riwayat Keluar-Masuk Bahan</h2>
+          <select
+            data-testid="movement-source-filter"
+            value={movementFilter}
+            onChange={(e) => setMovementFilter(e.target.value)}
+            className="h-10 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
+          >
+            {MOVEMENT_SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+        </div>
+        <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Waktu</TableHead>
+                <TableHead>Bahan</TableHead>
+                <TableHead>Mutasi</TableHead>
+                <TableHead className="text-right">Jumlah</TableHead>
+                <TableHead className="text-right">Stok Sebelum → Sesudah</TableHead>
+                <TableHead>Sumber</TableHead>
+                <TableHead>Dicatat oleh</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {movements.map((m) => (
+                <TableRow key={m.id} data-testid={`movement-row-${m.id}`}>
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{m.created_at ? new Date(m.created_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "-"}</TableCell>
+                  <TableCell>{m.inventory_name}</TableCell>
+                  <TableCell>
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${m.direction === "in" ? "bg-emerald-100 text-emerald-700" : "bg-destructive/10 text-destructive"}`}>
+                      {m.direction === "in" ? "Masuk" : "Keluar"}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right font-mono">{num(m.qty)} <span className="text-xs text-muted-foreground">{m.unit}</span></TableCell>
+                  <TableCell className="whitespace-nowrap text-right font-mono text-muted-foreground">{num(m.stock_before)} → {num(m.stock_after)}</TableCell>
+                  <TableCell className="text-xs">{movementSourceLabel(m.source_type)}{m.source_id ? ` · ${m.source_id}` : ""}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{m.created_by_name || m.created_by || "-"}</TableCell>
+                </TableRow>
+              ))}
+              {!movements.length && (
+                <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">Belum ada riwayat pergerakan stok.</TableCell></TableRow>
               )}
             </TableBody>
           </Table>
