@@ -166,3 +166,51 @@ def test_server_and_mirror_log_stock_movements_for_all_sources():
     # Stok opname hanya di server.py (mirror tidak punya opname).
     assert "log_inventory_movements(" in server_src
     assert '"source_type": "stock_opname"' in server_src
+
+
+def test_movement_endpoint_supports_optional_date_range_in_both_entrypoints():
+    """`GET /inventory/movements` menerima start_date/end_date (YYYY-MM-DD) +
+    tetap mendukung filter lama (inventory_id, direction, source_type, limit)."""
+    for path in ("backend/server.py", "api/index.py"):
+        src = (ROOT / path).read_text(encoding="utf-8")
+        assert "start_date: Optional[str] = None" in src
+        assert "end_date: Optional[str] = None" in src
+        # Filter tanggal pakai kalender WITA pada kolom created_at.
+        assert "(m.created_at at time zone 'Asia/Makassar')::date >= " in src
+        assert "(m.created_at at time zone 'Asia/Makassar')::date <= " in src
+        # Parameter lama tetap ada.
+        assert "if inventory_id:" in src
+        assert 'if direction in ("in", "out"):' in src
+        assert "if source_type:" in src
+        assert "limit: int = 100" in src
+
+
+def test_frontend_has_dedicated_movements_page_and_route():
+    """Halaman khusus riwayat keluar-masuk bahan + filter nama bahan & tanggal."""
+    page = (ROOT / "frontend" / "src" / "pages" / "InventoryMovements.jsx").read_text(encoding="utf-8")
+    assert '@api.get' not in page  # halaman murni konsumen endpoint
+    assert 'api.get("/inventory/movements"' in page
+    assert 'api.get("/inventory")' in page                 # dropdown nama bahan
+    assert 'start_date' in page and 'end_date' in page     # rentang tanggal
+    assert "movement-inventory-filter" in page             # filter nama bahan
+    assert "movement-source-filter" in page
+    assert "movement-reset-filter" in page                 # tombol reset
+    assert "DateRangeFilter" in page
+    # Badge Masuk/Keluar.
+    assert '"Masuk"' in page and '"Keluar"' in page
+
+    app = (ROOT / "frontend" / "src" / "App.js").read_text(encoding="utf-8")
+    assert "InventoryMovements" in app
+    assert '"/inventory/movements": InventoryMovements' in app
+
+    nav = (ROOT / "frontend" / "src" / "lib" / "nav.js").read_text(encoding="utf-8")
+    assert 'to: "/inventory/movements"' in nav
+
+    inventory_page = (ROOT / "frontend" / "src" / "pages" / "Inventory.jsx").read_text(encoding="utf-8")
+    # Tautan ke halaman khusus ditambahkan...
+    assert 'to="/inventory/movements"' in inventory_page
+    assert "inventory-movements-link" in inventory_page
+    # ...dan Riwayat Stok Opname TETAP ada.
+    assert "Riwayat Stok Opname" in inventory_page
+    assert 'api.get("/inventory/opname")' in inventory_page
+

@@ -638,14 +638,16 @@ async def delete_inventory(iid: str, _: User = Depends(ADMIN)):
 
 @api.get("/inventory/movements")
 async def list_inventory_movements(inventory_id: Optional[str] = None, direction: Optional[str] = None,
-                                   source_type: Optional[str] = None, limit: int = 100,
+                                   source_type: Optional[str] = None, start_date: Optional[str] = None,
+                                   end_date: Optional[str] = None, limit: int = 100,
                                    _: User = Depends(ADMIN)):
     """Riwayat keluar-masuk stok bahan baku (`inventory_movements`).
 
     Filter opsional: `inventory_id`, `direction` ('in'/'out'), `source_type`
-    ('checkout'/'void'/'stock_opname'/'purchase'), `limit` (1..500). Bila tabel
-    belum dimigrasi, kembalikan daftar kosong (bukan error) agar halaman tetap
-    berfungsi.
+    ('checkout'/'void'/'stock_opname'/'purchase'), rentang tanggal `start_date`
+    & `end_date` (format `YYYY-MM-DD`, kalender WITA), dan `limit` (1..500).
+    Bila tabel belum dimigrasi, kembalikan daftar kosong (bukan error) agar
+    halaman tetap berfungsi.
     """
     await db.connect()
     clauses = []
@@ -659,6 +661,12 @@ async def list_inventory_movements(inventory_id: Optional[str] = None, direction
     if source_type:
         args.append(source_type)
         clauses.append(f"m.source_type = ${len(args)}")
+    if start_date:
+        args.append(start_date)
+        clauses.append(f"(m.created_at at time zone 'Asia/Makassar')::date >= ${len(args)}::date")
+    if end_date:
+        args.append(end_date)
+        clauses.append(f"(m.created_at at time zone 'Asia/Makassar')::date <= ${len(args)}::date")
     where = (" where " + " and ".join(clauses)) if clauses else ""
     args.append(max(1, min(int(limit or 100), 500)))
     try:

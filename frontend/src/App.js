@@ -14,6 +14,7 @@ import Transactions from "@/pages/Transactions";
 import Customers from "@/pages/Customers";
 import Products from "@/pages/Products";
 import Inventory from "@/pages/Inventory";
+import InventoryMovements from "@/pages/InventoryMovements";
 import Purchases from "@/pages/Purchases";
 import Expenses from "@/pages/Expenses";
 import Reports from "@/pages/Reports";
@@ -49,7 +50,7 @@ const ALL_NAV_ITEMS = [...NAV, ...FINANCE_NAV, ...OPERATIONAL_NAV, ...OWNER_NAV]
 
 const PAGES = {
   "/pos": POS, "/tables": Tables, "/open-bills": OpenBills, "/transactions": Transactions, "/customers": Customers,
-  "/products": Products, "/inventory": Inventory, "/purchases": Purchases, "/expenses": Expenses, "/reports": Reports,
+  "/products": Products, "/inventory": Inventory, "/inventory/movements": InventoryMovements, "/purchases": Purchases, "/expenses": Expenses, "/reports": Reports,
   "/users": Users, "/cash": Cash, "/shifts": Shifts, "/targets": Targets, "/profile": Profile,
   "/admin/jurnal": Journal, "/admin/dashboard-keuangan": FinanceDashboard, "/admin/laba-rugi": ProfitAndLoss,
   "/admin/arus-kas": CashFlowStatement,

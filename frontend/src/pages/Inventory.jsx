@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { Download, Pencil, Plus, ScanLine } from "lucide-react";
+import { Download, History, Pencil, Plus, ScanLine } from "lucide-react";
 import { api, errMsg, num, rp } from "@/lib/api";
 import { CACHE_KEYS } from "@/lib/localStore";
 import { loadWithCache, rangeCacheKey } from "@/lib/offlineRead";
@@ -24,14 +25,7 @@ const FIELDS = [
 
 const status = (i) => (i.stock <= 0 ? ["Habis", "text-destructive bg-destructive/15"] : i.stock <= i.min_stock ? ["Menipis", "text-rose-700 bg-rose-100 animate-pulse"] : ["Aman", "text-emerald-700 bg-emerald-100"]);
 
-// Sumber pergerakan stok pada riwayat keluar-masuk bahan baku.
-const MOVEMENT_SOURCES = [
-  { value: "", label: "Semua sumber" },
-  { value: "checkout", label: "Penjualan (checkout)" },
-  { value: "void", label: "Void transaksi" },
-  { value: "stock_opname", label: "Stok opname" },
-  { value: "purchase", label: "Pembelian" },
-];
+// Label sumber pergerakan stok pada ringkasan riwayat keluar-masuk bahan baku.
 const MOVEMENT_SOURCE_LABEL = { checkout: "Penjualan", void: "Void", stock_opname: "Stok Opname", purchase: "Pembelian" };
 const movementSourceLabel = (s) => MOVEMENT_SOURCE_LABEL[s] || s || "-";
 
@@ -41,7 +35,6 @@ export default function Inventory() {
   const [opnameOpen, setOpnameOpen] = useState(false);
   const [opnameHistory, setOpnameHistory] = useState([]);
   const [movements, setMovements] = useState([]);
-  const [movementFilter, setMovementFilter] = useState("");
   const [fromCache, setFromCache] = useState(false);
   const [cachedAt, setCachedAt] = useState(null);
 
@@ -65,16 +58,13 @@ export default function Inventory() {
     if (result.canceled) return;
     if (result.data !== undefined) setOpnameHistory(Array.isArray(result.data) ? result.data : []);
   }), []);
-  const loadMovements = useCallback(() => {
-    const params = movementFilter ? { source_type: movementFilter } : {};
-    return loadWithCache(
-      rangeCacheKey("inventory/movements", params),
-      async () => (await api.get("/inventory/movements", { params: { ...params, limit: 100 } })).data,
-    ).then((result) => {
-      if (result.canceled) return;
-      if (result.data !== undefined) setMovements(Array.isArray(result.data) ? result.data : []);
-    });
-  }, [movementFilter]);
+  const loadMovements = useCallback(() => loadWithCache(
+    rangeCacheKey("inventory/movements", {}),
+    async () => (await api.get("/inventory/movements", { params: { limit: 10 } })).data,
+  ).then((result) => {
+    if (result.canceled) return;
+    if (result.data !== undefined) setMovements(Array.isArray(result.data) ? result.data : []);
+  }), []);
   const startOpname = async () => {
     try {
       const { data } = await api.get("/inventory");
@@ -191,15 +181,11 @@ export default function Inventory() {
       </section>
       <section className="mt-8">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">Riwayat Keluar-Masuk Bahan</h2>
-          <select
-            data-testid="movement-source-filter"
-            value={movementFilter}
-            onChange={(e) => setMovementFilter(e.target.value)}
-            className="h-10 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
-          >
-            {MOVEMENT_SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select>
+          <h2 className="text-lg font-semibold">Riwayat Keluar-Masuk Bahan (Terbaru)</h2>
+          <Link to="/inventory/movements" data-testid="inventory-movements-link"
+            className="flex h-10 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-medium hover:border-primary">
+            <History className="h-4 w-4" />Lihat Semua Riwayat
+          </Link>
         </div>
         <div className="overflow-x-auto rounded-2xl border border-border bg-card">
           <Table>
@@ -215,7 +201,7 @@ export default function Inventory() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {movements.map((m) => (
+              {movements.slice(0, 10).map((m) => (
                 <TableRow key={m.id} data-testid={`movement-row-${m.id}`}>
                   <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{m.created_at ? new Date(m.created_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "-"}</TableCell>
                   <TableCell>{m.inventory_name}</TableCell>

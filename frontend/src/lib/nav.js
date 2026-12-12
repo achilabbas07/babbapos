@@ -23,6 +23,7 @@ export const NAV = [
   { to: "/chat", label: "Chat Meja", icon: MessageSquare, roles: ALL },
   { to: "/products", label: "Produk & Resep", icon: UtensilsCrossed, roles: ADMIN },
   { to: "/inventory", label: "Stok Bahan", icon: Boxes, roles: ADMIN },
+  { to: "/inventory/movements", label: "Riwayat Keluar-Masuk Bahan", shortLabel: "Riwayat Stok", icon: ClipboardList, roles: ADMIN },
   { to: "/purchases", label: "Pembelian", icon: Truck, roles: ADMIN },
   { to: "/expenses", label: "Pengeluaran", icon: Wallet, roles: ADMIN },
   { to: "/reports", label: "Laporan", icon: BarChart3, roles: ADMIN },
