@@ -12,8 +12,8 @@
 // (mis. saat jest / dev tanpa definisi global). Nilainya WAJIB disamakan dengan
 // versi aktif; `appVersion.test.js` menjaganya agar tidak pernah basi.
 
-export const APP_VERSION_FALLBACK = "1.2.3";
-export const APP_BUILD_FALLBACK = "16";
+export const APP_VERSION_FALLBACK = "1.2.4";
+export const APP_BUILD_FALLBACK = "17";
 
 // Tanggal pembaruan rilis yang tampil di UI (halaman Profil Usaha).
 // Nilai ISO `YYYY-MM-DD` menjadi SATU sumber kebenaran; label tampilan
