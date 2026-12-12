@@ -58,6 +58,11 @@ export function incrementPrintCount(key) {
 const append = (lines, value) => lines.push(...wrapPrintText(value));
 const addSeparator = (lines) => lines.push("-".repeat(PRINT_LINE_WIDTH));
 
+// Transaksi berstatus void dibaca dari kolom `status` (case/trim-insensitive).
+// Dipakai agar struk transaksi yang di-void menampilkan penanda VOID alih-alih
+// "LUNAS" yang menyesatkan.
+const isVoidTrx = (trx) => String(trx?.status || "").trim().toLowerCase() === "void";
+
 export function buildPaidReceiptLines({ trx, printCount, dateText, paidAtText, currency, itemName, customerPoints }) {
   const lines = [];
   const waiterName = trx.waiterName || trx.userName || trx.userId || "-";
@@ -114,8 +119,16 @@ export function buildPaidReceiptLines({ trx, printCount, dateText, paidAtText, c
   if (cashTender || trx.method === "Cash" || trx.method === "Tunai") {
     append(lines, `Kembalian: ${currency(changeDue)}`);
   }
-  append(lines, "Status: LUNAS");
-  if (trx.tableName) append(lines, "Status Meja: LUNAS");
+  // Status transaksi: transaksi yang di-void TIDAK boleh tercetak "LUNAS"
+  // (menyesatkan). Cetak penanda VOID + alasan (bila ada).
+  if (isVoidTrx(trx)) {
+    append(lines, "Status: VOID");
+    const reason = trx.voidReason == null ? "" : String(trx.voidReason).trim();
+    if (reason) append(lines, `Alasan void: ${reason}`);
+  } else {
+    append(lines, "Status: LUNAS");
+    if (trx.tableName) append(lines, "Status Meja: LUNAS");
+  }
   // Rincian poin pelanggan: perolehan poin (1 poin / Rp10.000, sama dengan
   // trigger loyalitas pada transaksi) dan saldo poin terbaru bila tersedia.
   const pointsEarned = Math.floor((Number(trx.total) || 0) / 10000);

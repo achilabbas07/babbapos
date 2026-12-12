@@ -65,6 +65,9 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
   const printKey = printCountKey("receipt", trx?.id);
   const printCount = readPrintCount(printKey);
   const dateText = trx ? fmtDate(trx.orderTime || trx.createdAt || trx.date) : "";
+  // Transaksi void: tampilkan penanda VOID (bukan "LUNAS") + alasan bila ada.
+  const voided = String(trx?.status || "").trim().toLowerCase() === "void";
+  const voidReason = trx?.voidReason == null ? "" : String(trx.voidReason).trim();
 
   useEffect(() => {
     const customerId = trx?.customerId;
@@ -192,9 +195,14 @@ export const ReceiptDialog = ({ trx, onClose, autoPrint = false }) => {
   return (
     <Dialog open={!!trx} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="receipt-dialog" className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
-        <DialogHeader><DialogTitle>Struk Pembayaran</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{voided ? "Struk Void" : "Struk Pembayaran"}</DialogTitle></DialogHeader>
         {trx && (
           <>
+            {voided && (
+              <div data-testid="receipt-void-notice" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-center text-sm font-semibold text-destructive">
+                VOID{voidReason ? ` — ${voidReason}` : ""}
+              </div>
+            )}
             <div className="print-area thermal-print-area space-y-3 text-sm">
               <ThermalBusinessHeader testid="receipt-header" />
               <pre data-testid="receipt-template" className="thermal-lines">{lines.join("\n")}</pre>

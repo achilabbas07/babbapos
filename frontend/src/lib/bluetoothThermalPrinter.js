@@ -320,6 +320,77 @@ function billLines(data) {
   return lines;
 }
 
+// Struk pembatalan (VOID/REFUND) untuk transaksi yang sudah di-void. Dicetak ke
+// printer KASIR setelah void sukses. Memuat header void, info usaha, nomor &
+// waktu void, kasir/pemroses + approver admin, alasan, daftar item, metode
+// pembayaran asal, dan total nominal yang dibatalkan.
+function voidLines(data) {
+  const items = groupOrderItemsForDisplay(data.items || data.items_json || []);
+  const profile = data.profile || {};
+  const paymentMethod = data.paymentMethod || data.method || "-";
+  const payments = Array.isArray(data.payments)
+    ? data.payments.filter((leg) => Number(leg?.amount) > 0)
+    : [];
+  const isSplit = payments.length > 1;
+  const voidTime = data.voidedAt || data.time || data.dateTime || data.date;
+  const cashierName = data.cashier || data.cashierName || data.userName || "-";
+  const approverName = data.authorizedBy || data.approver || "-";
+  const reason = data.reason == null ? "" : String(data.reason).trim();
+  const now = new Date();
+  const printedAt = `${String(now.getDate()).padStart(2, "0")}/${String(now.getMonth() + 1).padStart(2, "0")}/${now.getFullYear()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const lines = [
+    ...(profile.nama_usaha
+      ? [{ type: "center", text: profile.nama_usaha, bold: true }]
+      : []),
+    ...[profile.alamat, profile.kota, profile.telepon]
+      .filter(Boolean)
+      .flatMap((value) => wordWrapCenter(value).map((text) => ({ type: "center", text }))),
+    { type: "center", text: "*** VOID / REFUND ***", bold: true },
+    { type: "text", text: "===============================" },
+    { type: "text", text: fieldLine("No Nota", data.id || data.transactionNo || data.transactionId) },
+    { type: "text", text: fieldLine("Waktu Void", voidTime) },
+    { type: "text", text: fieldLine("Kasir", cashierName) },
+    { type: "text", text: fieldLine("Approver", approverName) },
+    ...(data.customerName ? customerFieldLines(data.customerName) : []),
+    ...(data.tableName || data.table
+      ? [{ type: "text", text: fieldLine("Nomor Meja", data.tableName || data.table) }]
+      : []),
+    { type: "text", text: "--------------------------------" },
+  ];
+
+  for (const item of items) {
+    lines.push(...formatItemLines(
+      `${item.qty ?? 1} ${item.displayName || itemName(item)}`,
+      formatCurrency(itemTotal(item)),
+    ).map((text) => ({ type: "text", text })));
+  }
+
+  lines.push(
+    { type: "text", text: "--------------------------------" },
+    { type: "text", text: formatLine("Total", formatCurrency(data.total)), bold: true },
+  );
+  if (isSplit) {
+    for (const leg of payments) {
+      lines.push({ type: "text", text: formatLine(`  ${leg.method}`, formatCurrency(leg.amount)) });
+    }
+  } else {
+    lines.push({ type: "text", text: formatLine(`Metode ${paymentMethod}`, formatCurrency(data.total)) });
+  }
+  if (reason) {
+    lines.push(
+      { type: "text", text: "--------------------------------" },
+      ...wrapText(`Alasan: ${reason}`, LINE_WIDTH).map((text) => ({ type: "text", text })),
+    );
+  }
+  lines.push(
+    { type: "text", text: "===============================" },
+    { type: "center", text: "TRANSAKSI DIBATALKAN" },
+    { type: "center", text: `dicetak: ${cashierName}` },
+    { type: "center", text: printedAt },
+  );
+  return lines;
+}
+
 function shiftDate(value) {
   if (!value) return "-";
   const date = new Date(value);
@@ -405,8 +476,9 @@ export function buildBluetoothReceiptLines(type, data) {
   if (type === "kitchen") return kitchenLines(data);
   if (type === "payment") return paymentLines(data);
   if (type === "bill") return billLines(data);
+  if (type === "void") return voidLines(data);
   if (type === "shift") return buildBluetoothShiftReportLines(data, { reprint: data.isReprint === true });
-  throw new Error("Jenis cetak tidak dikenal. Gunakan 'kitchen', 'payment', 'bill', atau 'shift'.");
+  throw new Error("Jenis cetak tidak dikenal. Gunakan 'kitchen', 'payment', 'bill', 'void', atau 'shift'.");
 }
 
 function appendBytes(target, bytes) {

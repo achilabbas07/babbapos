@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Ban } from "lucide-react";
-import { api, errMsg, fmtDate, rp, todayStr, dayRange } from "@/lib/api";
+import { api, errMsg, fmtDate, itemName, rp, todayStr, dayRange } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { useProfile } from "@/context/ProfileContext";
+import { printBluetoothReceipt } from "@/lib/bluetoothThermalPrinter";
 import { CACHE_KEYS } from "@/lib/localStore";
 import { loadWithCache, rangeCacheKey } from "@/lib/offlineRead";
 import { PageHeader, StatCard, Empty } from "@/components/PageHeader";
@@ -28,6 +30,7 @@ const VoidBadge = () => (
 
 export default function Transactions() {
   const { user } = useAuth();
+  const { profile } = useProfile();
   const isAdmin = user?.role === "admin";
   const [from, setFrom] = useState(todayStr());
   const [to, setTo] = useState(todayStr());
@@ -125,8 +128,37 @@ export default function Transactions() {
         title={`Void ${voidTarget?.id || ""}`}
         description="Transaksi selesai di-void: stok dikembalikan, jurnal penjualan/HPP dibalik, dan tindakan tercatat di log void."
         onSubmit={async ({ pin, reason }) => {
-          await api.post(`/transactions/${voidTarget?.id}/void`, { adminPin: pin || null, reason });
+          const res = await api.post(`/transactions/${voidTarget?.id}/void`, { adminPin: pin || null, reason });
           toast.success("Transaksi di-void");
+          // Cetak struk VOID ke printer kasir setelah void SUKSES. Kegagalan
+          // cetak (printer belum diatur / tidak terhubung) TIDAK boleh
+          // menggagalkan void yang sudah tersimpan di backend maupun
+          // mengacaukan state dialog -> cukup tampilkan peringatan.
+          try {
+            const trx = voidTarget;
+            await printBluetoothReceipt("void", {
+              id: trx?.id,
+              voidedAt: fmtDate(new Date().toISOString()),
+              date: fmtDate(trx?.date),
+              tableName: trx?.tableName,
+              customerName: trx?.customerName,
+              cashier: user?.name,
+              authorizedBy: res?.data?.authorizedBy,
+              reason,
+              method: trx?.method,
+              payments: trx?.payments,
+              items: (trx?.items_json || []).map((item) => ({ ...item, name: itemName(item) })),
+              total: trx?.total,
+              profile: {
+                nama_usaha: profile.app_name,
+                alamat: profile.address,
+                kota: profile.city,
+                telepon: profile.phone,
+              },
+            }, { printerType: "cashier" });
+          } catch (error) {
+            toast.warning(error?.message || "Void berhasil, namun struk void gagal dicetak.");
+          }
           setVoidTarget(null);
           await load();
         }}
