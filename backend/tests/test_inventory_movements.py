@@ -214,3 +214,153 @@ def test_frontend_has_dedicated_movements_page_and_route():
     assert "Riwayat Stok Opname" in inventory_page
     assert 'api.get("/inventory/opname")' in inventory_page
 
+
+# ---------------- Validasi tanggal `GET /inventory/movements` ----------------
+# Dijalankan di kedua entrypoint agar paritas perilaku terjaga. Tanpa DB live:
+# `db` diganti objek palsu yang merekam argumen query.
+
+
+class _FakePool:
+    def __init__(self):
+        self.calls = []
+
+    async def fetch(self, query, *args):
+        self.calls.append((query, args))
+        return []
+
+
+class _FakeDB:
+    def __init__(self):
+        self.pool = _FakePool()
+
+    async def connect(self):
+        return None
+
+
+@pytest.mark.parametrize("bad", ["2026/12/12", "12-12-2026", "bukan-tanggal", "2026-13-01", "2026-12-32"])
+def test_movement_endpoint_rejects_invalid_start_date_with_400(bad):
+    from fastapi import HTTPException
+
+    import server
+
+    original = server.db
+    server.db = _FakeDB()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(server.list_inventory_movements(start_date=bad, _=None))
+        assert exc.value.status_code == 400
+        assert "start_date" in str(exc.value.detail)
+    finally:
+        server.db = original
+
+
+def test_movement_endpoint_rejects_invalid_end_date_with_400():
+    from fastapi import HTTPException
+
+    import server
+
+    original = server.db
+    server.db = _FakeDB()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(server.list_inventory_movements(end_date="2026-99-99", _=None))
+        assert exc.value.status_code == 400
+        assert "end_date" in str(exc.value.detail)
+    finally:
+        server.db = original
+
+
+def test_movement_endpoint_rejects_start_after_end_with_400():
+    from fastapi import HTTPException
+
+    import server
+
+    original = server.db
+    server.db = _FakeDB()
+    try:
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(server.list_inventory_movements(start_date="2026-12-20", end_date="2026-12-01", _=None))
+        assert exc.value.status_code == 400
+        assert "start_date" in str(exc.value.detail) and "end_date" in str(exc.value.detail)
+    finally:
+        server.db = original
+
+
+def test_movement_endpoint_binds_parsed_dates_and_accepts_valid_range():
+    """Tanggal valid di-parse ke `date` dan di-bind ke query (bukan string)."""
+    import datetime as _dt
+
+    import server
+
+    fake = _FakeDB()
+    original = server.db
+    server.db = fake
+    try:
+        rows = asyncio.run(server.list_inventory_movements(
+            inventory_id="INV-001", start_date="2026-12-01", end_date="2026-12-31", _=None,
+        ))
+    finally:
+        server.db = original
+    assert rows == []
+    assert len(fake.pool.calls) == 1
+    _query, args = fake.pool.calls[0]
+    # args = (inventory_id, parsed_start, parsed_end, limit)
+    assert args[0] == "INV-001"
+    assert args[1] == _dt.date(2026, 12, 1)
+    assert args[2] == _dt.date(2026, 12, 31)
+    assert isinstance(args[1], _dt.date) and isinstance(args[2], _dt.date)
+
+
+def test_movement_endpoint_swallows_undefined_table_and_maps_data_error():
+    """Tabel belum ada -> [] ; error cast tanggal -> HTTP 400."""
+    from fastapi import HTTPException
+
+    import asyncpg
+    import server
+
+    class _UndefinedTableDB:
+        class pool:  # noqa: N801
+            @staticmethod
+            async def fetch(_query, *_args):
+                raise asyncpg.exceptions.UndefinedTableError("relation does not exist")
+
+        async def connect(self):
+            return None
+
+    class _DataErrorDB:
+        class pool:  # noqa: N801
+            @staticmethod
+            async def fetch(_query, *_args):
+                raise asyncpg.exceptions.DataError("invalid input syntax for type date")
+
+        async def connect(self):
+            return None
+
+    original = server.db
+    try:
+        server.db = _UndefinedTableDB()
+        assert asyncio.run(server.list_inventory_movements(_=None)) == []
+
+        server.db = _DataErrorDB()
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(server.list_inventory_movements(start_date="2026-12-01", _=None))
+        assert exc.value.status_code == 400
+        assert "tanggal" in str(exc.value.detail).lower()
+    finally:
+        server.db = original
+
+
+def test_movement_endpoint_source_has_date_validation_in_both_entrypoints():
+    """Guard sumber: kedua entrypoint punya validasi + penanganan DataError."""
+    for path in ("backend/server.py", "api/index.py"):
+        src = (ROOT / path).read_text(encoding="utf-8")
+        assert 'date.fromisoformat(str(start_date).strip())' in src
+        assert 'date.fromisoformat(str(end_date).strip())' in src
+        assert "Format start_date tidak valid, gunakan YYYY-MM-DD" in src
+        assert "Format end_date tidak valid, gunakan YYYY-MM-DD" in src
+        assert "start_date tidak boleh lebih besar dari end_date" in src
+        assert "except asyncpg.exceptions.UndefinedTableError:" in src
+        assert "except asyncpg.exceptions.DataError:" in src
+        assert 'HTTPException(400, "Parameter tanggal tidak valid")' in src
+
+

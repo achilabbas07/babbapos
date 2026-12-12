@@ -775,11 +775,25 @@ async def list_inventory_movements(inventory_id: Optional[str] = None, direction
     if source_type:
         args.append(source_type)
         clauses.append(f"m.source_type = ${len(args)}")
+    parsed_start = None
+    parsed_end = None
     if start_date:
-        args.append(start_date)
-        clauses.append(f"(m.created_at at time zone 'Asia/Makassar')::date >= ${len(args)}::date")
+        try:
+            parsed_start = date.fromisoformat(str(start_date).strip())
+        except ValueError:
+            raise HTTPException(400, "Format start_date tidak valid, gunakan YYYY-MM-DD")
     if end_date:
-        args.append(end_date)
+        try:
+            parsed_end = date.fromisoformat(str(end_date).strip())
+        except ValueError:
+            raise HTTPException(400, "Format end_date tidak valid, gunakan YYYY-MM-DD")
+    if parsed_start and parsed_end and parsed_start > parsed_end:
+        raise HTTPException(400, "start_date tidak boleh lebih besar dari end_date")
+    if parsed_start:
+        args.append(parsed_start)
+        clauses.append(f"(m.created_at at time zone 'Asia/Makassar')::date >= ${len(args)}::date")
+    if parsed_end:
+        args.append(parsed_end)
         clauses.append(f"(m.created_at at time zone 'Asia/Makassar')::date <= ${len(args)}::date")
     where = (" where " + " and ".join(clauses)) if clauses else ""
     args.append(max(1, min(int(limit or 100), 500)))
@@ -800,6 +814,8 @@ async def list_inventory_movements(inventory_id: Optional[str] = None, direction
         )
     except asyncpg.exceptions.UndefinedTableError:
         return []
+    except asyncpg.exceptions.DataError:
+        raise HTTPException(400, "Parameter tanggal tidak valid")
     return [
         {
             "id": row["id"],
